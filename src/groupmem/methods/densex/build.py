@@ -14,8 +14,8 @@ from time import perf_counter
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sgmem.methods.densex import index as propositions
-from sgmem.runner import _checkpoint, _git_info, write_json
+from groupmem.methods.densex import index as propositions
+from groupmem.runner import _checkpoint, _git_info, write_json
 
 
 @contextmanager

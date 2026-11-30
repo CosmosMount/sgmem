@@ -10,8 +10,8 @@ from time import perf_counter
 
 import numpy as np
 
-from sgmem.text import _content
-from sgmem.memory.sources import source_messages, source_digest
+from groupmem.text import _content
+from groupmem.memory.sources import source_messages, source_digest
 
 FLAN_PROMPT = "Title: . Section: . Content: {content}"
 QWEN_MODEL = "Qwen/Qwen3-8B"

@@ -1,7 +1,7 @@
 """Content-only BM25 with stable source-order ties."""
 from typing import Any
 import numpy as np
-from sgmem.text import _content, _tokenize
+from groupmem.text import _content, _tokenize
 
 class BM25Retriever:
     def __init__(self, messages: list[dict[str, Any]]) -> None:

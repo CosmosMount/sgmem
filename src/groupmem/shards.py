@@ -8,10 +8,10 @@ import json
 from pathlib import Path
 import subprocess
 
-from sgmem.data import load_questions
-from sgmem.qa import summarize
-from sgmem.methods import METHODS
-from sgmem.runner import question_file, write_json
+from groupmem.data import load_questions
+from groupmem.qa import summarize
+from groupmem.methods import METHODS
+from groupmem.runner import question_file, write_json
 
 PUBLISHED_SPLIT = Path('docs/evidence/part12-full-20261105/split.json')
 
@@ -60,7 +60,7 @@ def implementation_signature(root, commit):
         return subprocess.check_output(['git', '-C', str(root), 'show', f'{commit}:{path}'])
 
     files = subprocess.check_output(
-        ['git', '-C', str(root), 'ls-tree', '-r', '--name-only', commit, '--', 'src/sgmem'],
+        ['git', '-C', str(root), 'ls-tree', '-r', '--name-only', commit, '--', 'src/sgmem', 'src/groupmem'],
         text=True).splitlines()
     if 'src/sgmem/retrieval.py' in files:
         selected = ['src/sgmem/data.py', 'src/sgmem/retrieval.py', 'src/sgmem/qa.py', 'src/sgmem/runner.py']

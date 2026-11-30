@@ -15,9 +15,9 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from sgmem.memory.sources import source_messages
-from sgmem.text import _content
-from sgmem.runner import write_json
+from groupmem.memory.sources import source_messages
+from groupmem.text import _content
+from groupmem.runner import write_json
 
 
 UPSTREAM_COMMIT = "d5c8329422e0a0b834a15874545cb6a74b4f9b26"
@@ -589,6 +589,6 @@ def main():
 
 if __name__ == "__main__":
     # Use the same class names for CLI builds and imported index reopens.
-    from sgmem.methods.hipporag.index import main as cli_main
+    from groupmem.methods.hipporag.index import main as cli_main
 
     cli_main()

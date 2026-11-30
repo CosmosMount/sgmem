@@ -10,9 +10,9 @@ import re
 import subprocess
 
 from analyze_reply_qa import ROOT, check, digest, key, paired, read
-from sgmem.qa import extract_final, format_message, official_correct, parse_judgment, summarize
-from sgmem.methods.structured import STRUCTURED_METHODS
-from sgmem.shards import PUBLISHED_SPLIT, implementation_signature, partition_map
+from groupmem.qa import extract_final, format_message, official_correct, parse_judgment, summarize
+from groupmem.methods.structured import STRUCTURED_METHODS
+from groupmem.shards import PUBLISHED_SPLIT, implementation_signature, partition_map
 
 
 REPLY_REPORTS = {"bm25-reply": "bounded-reply-qa-dev.json", "bm25-reply-order": "ordered-reply-qa-dev.json"}

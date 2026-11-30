@@ -8,9 +8,9 @@ from pathlib import Path
 import subprocess
 
 from analyze_full_baselines import ROOT, key, read_rows
-from sgmem.qa import official_correct, summarize
-from sgmem.methods.structured import STRUCTURED_METHODS
-from sgmem.shards import implementation_signature, partition_map
+from groupmem.qa import official_correct, summarize
+from groupmem.methods.structured import STRUCTURED_METHODS
+from groupmem.shards import implementation_signature, partition_map
 
 
 def read(path):
@@ -63,7 +63,7 @@ def paired_by_context(rows, method, control, field):
 def check_query_dispatch(root, commit, baseline_commit):
     """Only the reviewed separation of question text and asker may differ in the runner."""
     def source(revision):
-        return subprocess.check_output(["git", "-C", str(root), "show", f"{revision}:src/sgmem/runner.py"], text=True)
+        return subprocess.check_output(["git", "-C", str(root), "show", f"{revision}:src/groupmem/runner.py"], text=True)
     expected = source(baseline_commit).replace(
         '                            query = f"{asker} {q[\'question\']}" if asker else q["question"]\n', "")
     expected = expected.replace('retriever.retrieve(query, args.top_k)',
@@ -104,9 +104,9 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
     # Python versions serialize ASTs differently. Read both immutable commits with this interpreter.
     baseline_commit = next(p["commit"] for p in reference["raw_parts"] if p["method"] == "bm25")
     baseline_signature = implementation_signature(ROOT, baseline_commit)
-    excluded = {"src/sgmem/retrieval.py"}
-    if signature["src/sgmem/runner.py"] != baseline_signature["src/sgmem/runner.py"]:
-        excluded.add("src/sgmem/runner.py")
+    excluded = {"src/groupmem/retrieval.py"}
+    if signature["src/groupmem/runner.py"] != baseline_signature["src/groupmem/runner.py"]:
+        excluded.add("src/groupmem/runner.py")
         check_query_dispatch(ROOT, manifest["project_git"]["commit"], baseline_commit)
     if structured:
         check(not probe["project_git"]["status"] and method in probe["methods"], "Uncommitted or missing retrieval probe")

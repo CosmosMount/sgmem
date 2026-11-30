@@ -1,8 +1,8 @@
 """Bounded reply expansion and parent-aware E5 ordering."""
 import re
 from typing import Any
-from sgmem.text import _content
-from sgmem.methods.bm25.retriever import BM25Retriever
+from groupmem.text import _content
+from groupmem.methods.bm25.retriever import BM25Retriever
 
 _REPLY_CUE = re.compile(r"\b(?:should|recommend\w*|suggest\w*|propos\w*|discussion|feedback|"
                         r"repl(?:y|ies|ied)|respond\w*|follow[ -]?up)\b", re.IGNORECASE)

@@ -1,9 +1,9 @@
 """Construct retrieval methods from visible conversation messages."""
 from typing import Any
-from sgmem.methods.bm25.retriever import BM25Retriever
-from sgmem.methods.dense.retriever import DenseRetriever
-from sgmem.methods.reply.retriever import BM25ReplyRetriever
-from sgmem.methods.structured import STRUCTURED_METHODS
+from groupmem.methods.bm25.retriever import BM25Retriever
+from groupmem.methods.dense.retriever import DenseRetriever
+from groupmem.methods.reply.retriever import BM25ReplyRetriever
+from groupmem.methods.structured import STRUCTURED_METHODS
 
 METHODS = ("bm25", "dense", "bm25-reply", "bm25-reply-order", *STRUCTURED_METHODS)
 
@@ -29,7 +29,7 @@ def build_retriever(method: str, messages: list[dict[str, Any]],
     if method == "dense":
         return DenseRetriever(messages, model_name, device, batch_size, revision)
     if method in STRUCTURED_METHODS:
-        from sgmem.methods.structured.retriever import StructuredRetriever
+        from groupmem.methods.structured.retriever import StructuredRetriever
 
         dense = DenseRetriever(messages, model_name, device, batch_size, revision) if method.startswith("hybrid") else None
         return StructuredRetriever(messages, method, dense=dense)

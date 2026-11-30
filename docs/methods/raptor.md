@@ -1,6 +1,6 @@
 # RAPTOR：递归摘要树
 
-实现：`src/sgmem/methods/raptor/index.py`；建库入口：`python -m sgmem.methods.raptor.build`；补丁：同目录 `upstream.patch`。
+实现：`src/groupmem/methods/raptor/index.py`；建库入口：`python -m groupmem.methods.raptor.build`；补丁：同目录 `upstream.patch`。
 
 ## 框架
 

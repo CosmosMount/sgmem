@@ -12,9 +12,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sgmem.data import load_messages, load_questions
-from sgmem.runner import CATEGORIES, DOMAINS, _git_info, question_file, write_json
-from sgmem.shards import PUBLISHED_SPLIT, load_frozen_split, row_key
+from groupmem.data import load_messages, load_questions
+from groupmem.runner import CATEGORIES, DOMAINS, _git_info, question_file, write_json
+from groupmem.shards import PUBLISHED_SPLIT, load_frozen_split, row_key
 
 
 def write_rows(path, rows):

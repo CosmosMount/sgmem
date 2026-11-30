@@ -13,10 +13,10 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sgmem import runner
-from sgmem.memory.precomputed import PRECOMPUTED_METHODS, context_protocol
-from sgmem.methods import METHODS
-from sgmem.shards import PUBLISHED_SPLIT, load_frozen_split, row_key, shard_split
+from groupmem import runner
+from groupmem.memory.precomputed import PRECOMPUTED_METHODS, context_protocol
+from groupmem.methods import METHODS
+from groupmem.shards import PUBLISHED_SPLIT, load_frozen_split, row_key, shard_split
 
 
 def main():

@@ -1,3 +1,5 @@
+# Docker/HTTP environment; see Dockerfile and docs/deployment.md.
+# This is not the historical direct QA or memory worker environment.
 accelerate==1.15.0
 annotated-doc==0.0.5
 annotated-types==0.8.0

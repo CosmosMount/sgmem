@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 
 from analyze_metadata_hints import ROOT, build_catalog, key, query_hints, read_rows
-from sgmem.data import load_messages, load_questions
-from sgmem.methods.bm25.retriever import BM25Retriever
-from sgmem.runner import question_file
-from sgmem.shards import partition_map
+from groupmem.data import load_messages, load_questions
+from groupmem.methods.bm25.retriever import BM25Retriever
+from groupmem.runner import question_file
+from groupmem.shards import partition_map
 
 K = 10
 

@@ -1,19 +1,19 @@
 # 部署与运行
 
-以下命令从仓库根目录执行，使用 Linux、Python 3.10/3.11 和 Bash。Windows 可阅读结果并运行 CPU 组件；vLLM 服务和进程组管理入口应在 Linux 上运行。模型下载与正式推理在目标服务器完成。
+以下命令从仓库根目录执行，使用 Linux、Python 3.11 和 Bash（历史实验使用 Python 3.10）。Windows 可阅读结果并运行 CPU 组件；vLLM 服务和进程组管理入口应在 Linux 上运行。模型下载与正式推理在目标服务器完成。
 
 ## 1. 基准和基础环境
 
 ```bash
 git submodule update --init --recursive
-python3.10 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-local.txt
+python -m pip install -r requirements.txt
 python -m pip install -e .
 python -m pip check
 ```
 
-`requirements-local.txt` 固定已使用的直接 Transformers QA 环境；不与 `requirements-docker.txt` 的另一套 HTTP 服务依赖混装。仅阅读或复算保存结果不需要模型。完整 QA 要求目标机器的 CUDA/PyTorch 组合可用；CPU 可用 `--device cpu`，但不是实际 GPU 实验环境。
+`requirements.txt` 沿用 Docker HTTP 服务依赖。它与历史直接 Transformers QA 环境不同，尚未验证能重现历史结果。仅阅读或复算保存结果不需要模型。完整 QA 要求目标机器的 CUDA/PyTorch 组合可用；CPU 可用 `--device cpu`，但不是实际 GPU 实验环境。
 
 | 资源 | 固定 revision |
 |---|---|
@@ -67,7 +67,7 @@ python scripts/run_local_baselines.py \
 如使用已经部署的 OpenAI 兼容端点，在线方法也可运行：
 
 ```bash
-python -m sgmem run --method bm25 \
+python -m groupmem run --method bm25 \
   --base-url http://127.0.0.1:8000/v1 --answer-model Qwen/Qwen3-8B \
   --split docs/evidence/part12-full-20261105/split.json --partition dev \
   --domains Finance Technology Healthcare Manufacturing \
@@ -79,30 +79,20 @@ HTTP 端点的模型版本、上下文容量和生成实现由服务端负责；
 
 ## 3. 离线记忆方法的环境与输入
 
-记忆 worker 使用独立环境，避免影响 QA：
-
-```bash
-python3.10 -m venv .venv-memory
-source .venv-memory/bin/activate
-python -m pip install -r requirements-local.txt -r requirements-memory.txt
-python -m pip install -e .
-python -m pip check
-```
-
-依赖文件固定直接依赖，实际传递依赖以服务器安装结果为准。RAPTOR、LightMem、HippoRAG 使用仓库外的固定官方 checkout，不复制上游代码到本项目：
+记忆 worker 的历史依赖与 Docker 环境不同，尚未验证可与 `requirements.txt` 共用。复现历史 worker 时需单独建立环境，并依据本文末尾的历史依赖记录安装、执行 `pip check`；不要将其视为当前 Docker 环境已经验证通过。RAPTOR、LightMem、HippoRAG 使用仓库外的固定官方 checkout，不复制上游代码到本项目：
 
 ```bash
 export UPSTREAMS=/data/sgmem-upstreams
 mkdir -p "$UPSTREAMS"
 git clone https://github.com/parthsarthi03/raptor.git "$UPSTREAMS/raptor"
 git -C "$UPSTREAMS/raptor" checkout 7da1d48a7e1d7dec61a63c9d9aae84e2dfaa5767
-git -C "$UPSTREAMS/raptor" apply --check "$SGMEM_ROOT/src/sgmem/methods/raptor/upstream.patch"
-git -C "$UPSTREAMS/raptor" apply "$SGMEM_ROOT/src/sgmem/methods/raptor/upstream.patch"
+git -C "$UPSTREAMS/raptor" apply --check "$SGMEM_ROOT/src/groupmem/methods/raptor/upstream.patch"
+git -C "$UPSTREAMS/raptor" apply "$SGMEM_ROOT/src/groupmem/methods/raptor/upstream.patch"
 
 git clone https://github.com/zjunlp/LightMem.git "$UPSTREAMS/LightMem"
 git -C "$UPSTREAMS/LightMem" checkout 80211869f55e9c2276a7e7f564356d6cb03b7d8c
-git -C "$UPSTREAMS/LightMem" apply --check "$SGMEM_ROOT/src/sgmem/methods/lightmem/upstream.patch"
-git -C "$UPSTREAMS/LightMem" apply "$SGMEM_ROOT/src/sgmem/methods/lightmem/upstream.patch"
+git -C "$UPSTREAMS/LightMem" apply --check "$SGMEM_ROOT/src/groupmem/methods/lightmem/upstream.patch"
+git -C "$UPSTREAMS/LightMem" apply "$SGMEM_ROOT/src/groupmem/methods/lightmem/upstream.patch"
 
 git clone https://github.com/OSU-NLP-Group/HippoRAG.git "$UPSTREAMS/HippoRAG"
 git -C "$UPSTREAMS/HippoRAG" checkout d5c8329422e0a0b834a15874545cb6a74b4f9b26
@@ -128,7 +118,7 @@ export QUERIES="$RUNS/input-dev/queries-dev.jsonl"
 直接 Qwen 后端不需要服务：
 
 ```bash
-python -m sgmem.methods.densex.build \
+python -m groupmem.methods.densex.build \
   --messages "$MESSAGES" --backend qwen \
   --model "$QWEN_MODEL" --model-revision "$QWEN_REV" \
   --device cuda --output "$RUNS/densex-$DOMAIN"
@@ -139,7 +129,7 @@ python -m sgmem.methods.densex.build \
 ```bash
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --output "$RUNS/service-densex-$DOMAIN" -- \
-  python -m sgmem.methods.densex.build --messages "$MESSAGES" \
+  python -m groupmem.methods.densex.build --messages "$MESSAGES" \
   --backend qwen-http --model "$QWEN_MODEL" --model-revision "$QWEN_REV" \
   --device cpu --endpoint http://127.0.0.1:18951/v1 \
   --server-manifest "$RUNS/service-densex-$DOMAIN/service.json" \
@@ -153,7 +143,7 @@ python scripts/run_memory_service.py --model "$QWEN_MODEL" \
 ```bash
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --output "$RUNS/service-raptor-$DOMAIN" -- \
-  python -m sgmem.methods.raptor.build --messages "$MESSAGES" \
+  python -m groupmem.methods.raptor.build --messages "$MESSAGES" \
   --upstream "$UPSTREAMS/raptor" --embedding-path "$E5_MODEL" \
   --embedding-revision "$E5_REV" --qa-tokenizer "$QWEN_MODEL" \
   --tokenizer-revision "$QWEN_REV" --summary-workers 1 \
@@ -172,7 +162,7 @@ export COMPRESSOR_REV=5f0c82792b7ea14c6484e015b6a072009496b7f2
 export TIKTOKEN_CACHE_DIR=/data/models/tiktoken
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --context-length 16384 --output "$RUNS/service-lightmem-$DOMAIN" -- \
-  python -m sgmem.methods.lightmem.index "$MESSAGES" "$RUNS/lightmem-$DOMAIN" \
+  python -m groupmem.methods.lightmem.index "$MESSAGES" "$RUNS/lightmem-$DOMAIN" \
   --upstream "$UPSTREAMS/LightMem" --endpoint http://127.0.0.1:18951/v1 \
   --model Qwen/Qwen3-8B --embedding-model "$E5_MODEL" \
   --compressor-model "$COMPRESSOR_MODEL" --compressor-revision "$COMPRESSOR_REV" \
@@ -186,7 +176,7 @@ worker 在 CPU 上编码和压缩，服务独占所选 GPU。恢复在 LightMem 
 ```bash
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --output "$RUNS/service-hippo-build-$DOMAIN" -- \
-  python -m sgmem.methods.hipporag.index --messages "$MESSAGES" \
+  python -m groupmem.methods.hipporag.index --messages "$MESSAGES" \
   --index "$RUNS/hippo-$DOMAIN" --embedding-path "$E5_MODEL" \
   --embedding-revision "$E5_REV" --llm-revision "$QWEN_REV" \
   --embedding-device cpu --synonym-threshold 0.80
@@ -249,3 +239,64 @@ python scripts/run_local_baselines.py --methods densex densex-meta \
 ```
 
 其他方法替换方法名和排名目录。原生条件使用 `densex-native` 等方法名；`-raw-budget` 使用对应原文预算导出。新 test 运行必须先导出 test 问题排名，不能复用 dev 排名目录。结果文件和复核方法见 [评测说明](evaluation.md)。
+
+## 历史实验依赖记录
+
+以下是历史直接 QA 和记忆 worker 使用的直接依赖记录，并非与当前 Docker 环境兼容的锁文件。实际安装还需验证传递依赖和 CUDA。
+
+直接 QA：
+
+```text
+# Direct Transformers backend used by the published Part 1 and Part 3 runs.
+# Verified on Linux / Python 3.10.20, with torch 2.8.0+cu128 / CUDA 12.8.
+# Core runtime pins, not a complete transitive lock or the HTTP/Docker profile.
+torch==2.8.0
+transformers==4.57.1
+sentence-transformers==5.7.0
+numpy==2.2.6
+rank-bm25==0.2.2
+tokenizers==0.22.2
+huggingface-hub==0.36.2
+safetensors==0.5.3
+accelerate==1.11.0
+```
+
+记忆 worker（在历史直接 QA 环境基础上）：
+
+```text
+# Additional runtime pins for the four memory pipelines, after the historical QA pins above.
+# Upstream source revisions and narrowly scoped patches are in docs/deployment.md.
+# These are tested direct dependencies, not a complete transitive environment lock.
+sentencepiece==0.1.99
+vllm==0.11.0
+openai==3.3.0
+tiktoken==0.9.0
+scikit-learn==1.7.2
+scipy==1.15.3
+numba==0.61.2
+llvmlite==0.44.0
+umap-learn==0.5.7
+pynndescent==0.5.13
+llmlingua==0.2.2
+qdrant-client==1.15.1
+igraph==0.11.8
+texttable==1.7.0
+tenacity==8.5.0
+nltk==3.9.2
+portalocker==3.2.0
+h2==4.3.0
+hpack==4.1.0
+hyperframe==6.1.0
+networkx==3.4.2
+pandas==2.3.3
+pyarrow==24.0.0
+httpx==0.28.1
+PyYAML==6.0.3
+# Imported eagerly by the pinned HippoRAG package, even for its local OpenAI path.
+litellm==1.73.1
+boto3==1.35.99
+botocore==1.35.99
+s3transfer==0.10.4
+jmespath==1.0.1
+filelock==3.16.1
+```

@@ -1,6 +1,6 @@
 """Validate public message and query packs before indexing or retrieval."""
 import hashlib
-from sgmem.text import _content
+from groupmem.text import _content
 
 SOURCE_FIELDS = {"domain", "id", "content", "speaker", "group", "role", "timestamp", "reply_to", "phase_name", "topic"}
 QUERY_FIELDS = {"domain", "category", "id", "question"}

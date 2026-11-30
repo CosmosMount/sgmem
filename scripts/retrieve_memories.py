@@ -9,9 +9,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sgmem.memory.ranking import (ABLATIONS, CONTEXT_BASES, CONTEXT_VIEWS, METHODS, export_rankings,
+from groupmem.memory.ranking import (ABLATIONS, CONTEXT_BASES, CONTEXT_VIEWS, METHODS, export_rankings,
                                     public_questions, public_sources, sentence_records)
-from sgmem.methods.lightmem.index import E5_REVISION, E5_WEIGHTS
+from groupmem.methods.lightmem.index import E5_REVISION, E5_WEIGHTS
 
 
 def _digest(path):
@@ -82,7 +82,7 @@ def load_retriever(args, sources):
     origin = {"path": str(index)} if index is not None else {}
 
     if args.method in ("lightmem", "lightmem-pre"):
-        from sgmem.methods.lightmem.index import LightMemIndex
+        from groupmem.methods.lightmem.index import LightMemIndex
 
         state, checksum = _manifest(index / "manifest.json")
         stage = "pre" if args.method == "lightmem-pre" else "post"
@@ -92,7 +92,7 @@ def load_retriever(args, sources):
         return retriever, {**origin, "manifest_sha256": checksum, "protocol": state["protocol"], "stage": stage}, {}
 
     if args.method in ("hipporag2", "hipporag2-dpr"):
-        from sgmem.methods.hipporag.index import HippoRAGMemory
+        from groupmem.methods.hipporag.index import HippoRAGMemory
 
         state, checksum = _manifest(index / "sgmem-hipporag.json")
         settings = dict(state["identity"]["settings"])
@@ -130,7 +130,7 @@ def load_retriever(args, sources):
         raise ValueError("E5 revision or model.safetensors differs from the frozen E5-small-v2 comparator")
     models = {"embedding": {"path": str(path), "revision": args.embedding_revision, "files_sha256": embedding_files}}
     if args.method in ("densex", "densex-sentences"):
-        from sgmem.methods.densex.index import PropositionRetriever
+        from groupmem.methods.densex.index import PropositionRetriever
         from sentence_transformers import SentenceTransformer
 
         if args.method == "densex-sentences":
@@ -147,7 +147,7 @@ def load_retriever(args, sources):
         walk = PropositionRetriever(messages, local_records, encoder)
         return walk, origin, models
 
-    from sgmem.methods.raptor.index import RaptorRetriever, RaptorTree
+    from groupmem.methods.raptor.index import RaptorRetriever, RaptorTree
     from sentence_transformers import SentenceTransformer
     from transformers import AutoTokenizer
 
@@ -202,11 +202,11 @@ def main():
     questions = public_questions(question_rows, next(iter(sources))[0])
     retriever, index, models = load_retriever(args, sources)
     try:
-        implementation = [Path(__file__).resolve(), ROOT / "src/sgmem/memory/ranking.py",
-                          ROOT / "src/sgmem/methods/structured/retriever.py", ROOT / "src/sgmem/methods/structured/query.py"]
+        implementation = [Path(__file__).resolve(), ROOT / "src/groupmem/memory/ranking.py",
+                          ROOT / "src/groupmem/methods/structured/retriever.py", ROOT / "src/groupmem/methods/structured/query.py"]
         if args.context_view is not None:
             adapter = {"densex": "methods/densex/index.py", "lightmem": "methods/lightmem/index.py", "raptor": "methods/raptor/index.py"}
-            implementation.append(ROOT / "src" / "sgmem" / adapter[args.method])
+            implementation.append(ROOT / "src" / "groupmem" / adapter[args.method])
         result = export_rankings(retriever, sources, questions, args.method, args.output, {
             "messages_sha256": messages_sha, "questions_sha256": questions_sha, "index": index, "models": models,
             "implementation_sha256": {str(path.relative_to(ROOT)): _digest(path) for path in implementation},

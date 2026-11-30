@@ -10,8 +10,8 @@ import subprocess
 
 from analyze_frozen_test import REPLY_REPORTS, audit_development, check_signature, index_rows
 from analyze_reply_qa import ROOT, check, digest, key, read
-from sgmem.methods.structured import STRUCTURED_METHODS
-from sgmem.shards import PUBLISHED_SPLIT, implementation_signature, partition_map
+from groupmem.methods.structured import STRUCTURED_METHODS
+from groupmem.shards import PUBLISHED_SPLIT, implementation_signature, partition_map
 
 
 def bm25_dev_rows(path):

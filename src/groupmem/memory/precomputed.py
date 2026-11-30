@@ -5,10 +5,10 @@ import json
 from math import isfinite
 from pathlib import Path
 
-from sgmem.data import load_messages, load_questions
-from sgmem.memory.ranking import ABLATIONS, CANDIDATE_DEPTH, CONTEXT_BUDGET, CONTEXT_METHODS, METHODS, public_sources
-from sgmem.text import _content
-from sgmem.runner import CATEGORIES, question_file
+from groupmem.data import load_messages, load_questions
+from groupmem.memory.ranking import ABLATIONS, CANDIDATE_DEPTH, CONTEXT_BUDGET, CONTEXT_METHODS, METHODS, public_sources
+from groupmem.text import _content
+from groupmem.runner import CATEGORIES, question_file
 
 
 PRECOMPUTED_METHODS = tuple(name for method in METHODS for name in (method, f"{method}-meta")) + ABLATIONS + CONTEXT_METHODS

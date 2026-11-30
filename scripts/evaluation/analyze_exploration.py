@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from analyze_reply_qa import ROOT, check, compare, digest, key, paired, read, read_rows
-from sgmem.methods.structured import STRUCTURED_METHODS
+from groupmem.methods.structured import STRUCTURED_METHODS
 
 
 def analyze(runs, probe, bm25_audit, evidence):

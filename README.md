@@ -1,12 +1,37 @@
-# SGMem
+# GroupMem Framework
 
-面向多人、多群组对话的记忆检索与问答。实现 BM25、E5 Dense、回复扩展、元数据融合、Dense X、RAPTOR、LightMem 和 HippoRAG 2，使用统一的 GroupMemBench 数据与 QA 接口。
+GroupMem 是面向多人、多群组对话的记忆检索与问答框架。项目在 GroupMemBench 上实现 BM25、E5 Dense、回复扩展、元数据融合、Dense X、RAPTOR、LightMem 和 HippoRAG 2，并使用统一 QA 接口。
 
-- [部署与运行](docs/deployment.md)
+## 环境与运行
+
+在 Linux 上使用 Python 3.11（与 Docker 镜像一致），先初始化固定版本的基准子模块：
+
+```bash
+git submodule update --init --recursive
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install -e .
+python -m pip check
+python -m groupmem --help
+```
+
+`requirements.txt` 沿用 Docker HTTP 服务环境，也供 Dockerfile 使用。历史直接 QA 和记忆 worker 使用了不同版本，尚未验证可在该环境下复现；其依赖记录、模型、数据、上游源码、GPU 和运行命令见[部署与运行](docs/deployment.md)。
+
+无需模型即可复算仓库中保存的基线统计：
+
+```bash
+python scripts/evaluation/verify_part12_evidence.py
+python scripts/evaluation/replay_cases.py --list
+```
+
+初始化子模块后，可用 `python scripts/evaluation/verify_part12_evidence.py --benchmark external/GroupMemBench` 进一步核对基准源消息。统计复核不等于重新运行模型。当前仓库没有 `tests/` 自动测试集；完整原始推理日志未全部归档，重新运行还需要固定数据、模型和外部环境，不能仅凭依赖文件保证结果完全一致。评测范围和归档限制见[评测与结果复核](docs/evaluation.md)。
+
+## 文档与代码
+
 - [系统框架与数据接口](docs/architecture.md)
 - [方法组成、公式与算法](docs/methods/README.md)
-- [评测与结果复核](docs/evaluation.md)
 - [实验结果](docs/results.md)
 - [来源与依赖](docs/references.md)
 
-核心代码位于 `src/sgmem/`，各方法位于 `src/sgmem/methods/`；执行入口位于 `scripts/`，离线结果核验位于 `scripts/evaluation/`。固定上游基准位于 `external/`，测试位于 `tests/`，结果证据位于 `docs/evidence/`。
+核心代码位于 `src/groupmem/`，方法位于 `src/groupmem/methods/`；运行入口位于 `scripts/`，离线核验位于 `scripts/evaluation/`，结果证据位于 `docs/evidence/`。`external/` 包含固定提交的上游基准子模块。

@@ -44,4 +44,4 @@ python scripts/evaluation/replay_cases.py --list
 
 F1–F8 分别覆盖人物、群组、观点归属、回复、时间更新、跨参与者推理、其他召回、QA 推理。F9 是独立列出的判分争议，不静默修改正式标签。已有诊断样本为 24 道 dev 题、38 条失败记录，AI 辅助来源复核不是独立人工金标，其比例不能外推到全 test。
 
-新标注可用 `python -m sgmem annotate` 生成模板，填写证据与原因后使用 `python -m sgmem analyze` 汇总。题型准确率不是结构性错误率；结构性改善应同时检查支持消息是否进入候选/前十及回答是否修复。
+新标注可用 `python -m groupmem annotate` 生成模板，填写证据与原因后使用 `python -m groupmem analyze` 汇总。题型准确率不是结构性错误率；结构性改善应同时检查支持消息是否进入候选/前十及回答是否修复。

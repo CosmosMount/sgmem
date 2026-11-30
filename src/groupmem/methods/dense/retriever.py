@@ -1,7 +1,7 @@
 """Normalized E5 message retrieval."""
 from typing import Any
 import numpy as np
-from sgmem.text import _content
+from groupmem.text import _content
 
 class DenseRetriever:
     def __init__(self, messages: list[dict[str, Any]], model_name: str,

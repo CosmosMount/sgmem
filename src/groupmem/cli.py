@@ -6,10 +6,10 @@ import argparse
 import json
 from pathlib import Path
 
-from sgmem.analysis import build_annotation_template, summarize_annotations
-from sgmem.methods import METHODS
-from sgmem.runner import CATEGORIES, DOMAINS, make_split, run
-from sgmem.shards import PUBLISHED_SPLIT, load_frozen_split
+from groupmem.analysis import build_annotation_template, summarize_annotations
+from groupmem.methods import METHODS
+from groupmem.runner import CATEGORIES, DOMAINS, make_split, run
+from groupmem.shards import PUBLISHED_SPLIT, load_frozen_split
 
 
 def _jsonl(paths: list[str]) -> list[dict]:
@@ -33,7 +33,7 @@ def _write_json(path: str, data: object, jsonl: bool = False) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="sgmem", description="GroupMemBench local baselines and failure analysis")
+    parser = argparse.ArgumentParser(prog="groupmem", description="GroupMemBench local baselines and failure analysis")
     sub = parser.add_subparsers(dest="command", required=True)
     split = sub.add_parser("split", help="Select from the published course split, or create a custom split")
     split.add_argument("--benchmark", default="external/GroupMemBench")

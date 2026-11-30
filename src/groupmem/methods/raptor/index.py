@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from sgmem.memory.sources import source_messages
-from sgmem.text import _content
+from groupmem.memory.sources import source_messages
+from groupmem.text import _content
 
 UPSTREAM_COMMIT = "7da1d48a7e1d7dec61a63c9d9aae84e2dfaa5767"
 SUMMARY_SYSTEM = (

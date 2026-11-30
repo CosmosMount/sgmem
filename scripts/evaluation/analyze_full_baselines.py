@@ -15,9 +15,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
-from sgmem.analysis import summarize_annotations
-from sgmem.data import load_messages
-from sgmem.qa import official_correct, summarize
+from groupmem.analysis import summarize_annotations
+from groupmem.data import load_messages
+from groupmem.qa import official_correct, summarize
 
 
 def key(row):

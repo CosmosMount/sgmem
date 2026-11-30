@@ -12,8 +12,8 @@ import traceback
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sgmem.memory.sources import source_messages
-from sgmem.runner import write_json
+from groupmem.memory.sources import source_messages
+from groupmem.runner import write_json
 
 E5_REVISION = "ffb93f3bd4047442299a41ebb6fa998a38507c52"
 QWEN_REVISION = "b968826d9c46dd6066d109eabc6255188de91218"
@@ -60,7 +60,7 @@ def run(args):
                 sys.path.insert(0, str(args.vendor / "raptor"))
                 from sentence_transformers import SentenceTransformer
                 from transformers import AutoTokenizer
-                from sgmem.methods.raptor.index import build_raptor, RaptorTree, RaptorRetriever, LocalQwenSummarizer
+                from groupmem.methods.raptor.index import build_raptor, RaptorTree, RaptorRetriever, LocalQwenSummarizer
                 encoder = SentenceTransformer(str(args.embedding_model), device="cpu", local_files_only=True)
                 tokenizer = AutoTokenizer.from_pretrained(args.qa_model, local_files_only=True)
                 summarize = LocalQwenSummarizer(args.endpoint, "Qwen/Qwen3-8B", tokenizer, context_tokens=8192)
@@ -75,7 +75,7 @@ def run(args):
                           "native": [retriever.retrieve_nodes(q, 10) for q in queries]}
                 coverage = {"summary_nodes": sum(node.layer > 0 for node in tree.nodes)}
             elif method == "lightmem":
-                from sgmem.methods.lightmem.index import build_lightmem, LightMemIndex
+                from groupmem.methods.lightmem.index import build_lightmem, LightMemIndex
                 directory = args.output / "lightmem"
                 manifest = build_lightmem(messages, directory, upstream=args.vendor / "LightMem",
                     endpoint=args.endpoint, model="Qwen/Qwen3-8B", embedding_model=args.embedding_model,
@@ -88,7 +88,7 @@ def run(args):
                 coverage = lightmem_coverage(manifest)
             else:
                 sys.path.insert(0, str(args.vendor / "HippoRAG/src"))
-                from sgmem.methods.hipporag.index import HippoRAGMemory
+                from groupmem.methods.hipporag.index import HippoRAGMemory
                 retriever = HippoRAGMemory(messages, args.output / "hipporag2",
                     embedding_path=args.embedding_model, embedding_revision=E5_REVISION,
                     llm_revision=QWEN_REVISION, llm_base_url=args.endpoint, embedding_device="cpu")

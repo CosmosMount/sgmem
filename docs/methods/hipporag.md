@@ -1,6 +1,6 @@
 # HippoRAG 2：实体、关系与图传播
 
-实现及命令：`src/sgmem/methods/hipporag/index.py`，`python -m sgmem.methods.hipporag.index`。
+实现及命令：`src/groupmem/methods/hipporag/index.py`，`python -m groupmem.methods.hipporag.index`。
 
 ## 框架
 

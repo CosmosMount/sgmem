@@ -1,6 +1,6 @@
 # LightMem：分群记忆与离线整合
 
-实现及命令：`src/sgmem/methods/lightmem/index.py`，`python -m sgmem.methods.lightmem.index`；同目录 `upstream.patch` 修补固定上游。
+实现及命令：`src/groupmem/methods/lightmem/index.py`，`python -m groupmem.methods.lightmem.index`；同目录 `upstream.patch` 修补固定上游。
 
 ## 框架与组成
 

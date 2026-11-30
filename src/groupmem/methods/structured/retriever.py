@@ -4,11 +4,11 @@ import re
 
 import numpy as np
 
-from sgmem.methods.structured.query import build_catalog, normalize, query_hints
-from sgmem.methods.reply.retriever import BM25ReplyRetriever
-from sgmem.methods.bm25.retriever import BM25Retriever
-from sgmem.methods.structured import STRUCTURED_METHODS
-from sgmem.text import _content, _tokenize
+from groupmem.methods.structured.query import build_catalog, normalize, query_hints
+from groupmem.methods.reply.retriever import BM25ReplyRetriever
+from groupmem.methods.bm25.retriever import BM25Retriever
+from groupmem.methods.structured import STRUCTURED_METHODS
+from groupmem.text import _content, _tokenize
 
 DEPTH = 50
 FIELDS = ("role", "group", "phase_name", "topic")

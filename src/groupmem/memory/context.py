@@ -3,7 +3,7 @@
 from math import isfinite
 from numbers import Real
 
-from sgmem.qa import build_answer_prompt, format_message
+from groupmem.qa import build_answer_prompt, format_message
 
 
 def _native_document(text, originals):

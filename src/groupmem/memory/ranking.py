@@ -8,11 +8,11 @@ import os
 from pathlib import Path
 import re
 
-from sgmem.memory.sources import source_digest, public_sources, public_questions
-from sgmem.methods.structured.query import build_catalog
-from sgmem.text import _content
-from sgmem.runner import write_json
-from sgmem.methods.structured.retriever import StructuredRetriever, reciprocal_rank_fusion
+from groupmem.memory.sources import source_digest, public_sources, public_questions
+from groupmem.methods.structured.query import build_catalog
+from groupmem.text import _content
+from groupmem.runner import write_json
+from groupmem.methods.structured.retriever import StructuredRetriever, reciprocal_rank_fusion
 
 
 METHODS = ("densex", "lightmem", "raptor", "hipporag2")

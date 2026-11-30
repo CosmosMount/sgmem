@@ -7,10 +7,10 @@ from functools import partial
 from pathlib import Path
 
 from analyze_metadata_hints import ROOT, read_rows
-from sgmem.data import load_messages, load_questions
-from sgmem.methods.reply.retriever import BM25ReplyRetriever
-from sgmem.runner import _git_info, question_file
-from sgmem.shards import partition_map, row_key
+from groupmem.data import load_messages, load_questions
+from groupmem.methods.reply.retriever import BM25ReplyRetriever
+from groupmem.runner import _git_info, question_file
+from groupmem.shards import partition_map, row_key
 
 K = 10
 VARIANTS = {"one_hop": {"hops": 1}, "one_slot": {"slots": 1},

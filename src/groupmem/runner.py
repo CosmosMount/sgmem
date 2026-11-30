@@ -10,9 +10,9 @@ import subprocess
 import time
 from pathlib import Path
 
-from sgmem.data import load_messages, load_questions
-from sgmem.qa import JudgeFailure, LocalClient, evaluate_question, summarize
-from sgmem.methods import build_retriever
+from groupmem.data import load_messages, load_questions
+from groupmem.qa import JudgeFailure, LocalClient, evaluate_question, summarize
+from groupmem.methods import build_retriever
 
 CATEGORIES = ("multi_hop", "knowledge_update", "temporal", "user_implicit", "term_ambiguity", "abstention")
 DOMAINS = ("Finance", "Technology", "Healthcare", "Manufacturing")
@@ -160,11 +160,11 @@ def run(args, client_factory=None) -> Path:
     replay = None
     context = None
     if getattr(args, 'precomputed', None):
-        from sgmem.memory.precomputed import context_protocol, load_rankings
+        from groupmem.memory.precomputed import context_protocol, load_rankings
 
         context = context_protocol(args.method)
         if context is not None:
-            from sgmem.memory.context import select_units
+            from groupmem.memory.context import select_units
 
             if client_factory is None or args.base_url != 'in-process':
                 raise ValueError('Native context requires the in-process QA client')

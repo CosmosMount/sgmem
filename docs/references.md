@@ -27,4 +27,4 @@ LightMem 压缩器为 `microsoft/llmlingua-2-bert-base-multilingual-cased-meetin
 
 GroupMemBench 数据与问题按其固定 README 的 CC BY 4.0 使用，代码许可见 [保留的上游 LICENSE](evidence/part12-full-20261105/GroupMemBench-LICENSE)。证据中的源消息摘录保持原文，配对标注和模型回答属于本项目分析。
 
-环境文件分别为直接 QA 的 `requirements-local.txt`、额外记忆依赖 `requirements-memory.txt`，以及独立 HTTP 容器的 `requirements-docker.txt`。完整运行流程见 [部署文档](deployment.md)。
+当前 `requirements.txt` 沿用 HTTP 容器环境；历史直接 QA 和记忆 worker 的依赖记录见部署文档。完整运行流程见 [部署文档](deployment.md)。

@@ -7,8 +7,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
-from sgmem.shards import merge_runs
-from sgmem.methods import METHODS
+from groupmem.shards import merge_runs
+from groupmem.methods import METHODS
 
 
 if __name__ == '__main__':

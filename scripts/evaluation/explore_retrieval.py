@@ -10,13 +10,13 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from sgmem.data import load_messages, load_questions
-from sgmem.methods.bm25.retriever import BM25Retriever
-from sgmem.methods.structured import STRUCTURED_METHODS
-from sgmem.methods import build_retriever
-from sgmem.runner import _git_info, question_file
-from sgmem.shards import partition_map, row_key
-from sgmem.methods.structured.retriever import DEPTH
+from groupmem.data import load_messages, load_questions
+from groupmem.methods.bm25.retriever import BM25Retriever
+from groupmem.methods.structured import STRUCTURED_METHODS
+from groupmem.methods import build_retriever
+from groupmem.runner import _git_info, question_file
+from groupmem.shards import partition_map, row_key
+from groupmem.methods.structured.retriever import DEPTH
 
 
 def read_rows(path):

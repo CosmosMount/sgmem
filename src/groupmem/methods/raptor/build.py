@@ -18,9 +18,9 @@ from time import perf_counter
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sgmem.methods.raptor import index as raptor
-from sgmem.memory.ranking import public_sources
-from sgmem.runner import _git_info, write_json
+from groupmem.methods.raptor import index as raptor
+from groupmem.memory.ranking import public_sources
+from groupmem.runner import _git_info, write_json
 
 E5_REVISION = "ffb93f3bd4047442299a41ebb6fa998a38507c52"
 QWEN_REVISION = "b968826d9c46dd6066d109eabc6255188de91218"
@@ -119,9 +119,9 @@ def build(args):
             "messages_sha256": hashlib.sha256(raw).hexdigest(), "upstream": verify_upstream(upstream),
             "project_commit": _git_info(ROOT)["commit"], "runtime_versions": _versions(),
             "implementation_sha256": {p.relative_to(ROOT).as_posix(): _digest(p) for p in (
-                Path(__file__).resolve(), ROOT / "src/sgmem/methods/raptor/index.py",
-                ROOT / "src/sgmem/methods/densex/index.py", ROOT / "src/sgmem/text.py",
-                ROOT / "src/sgmem/memory/ranking.py",
+                Path(__file__).resolve(), ROOT / "src/groupmem/methods/raptor/index.py",
+                ROOT / "src/groupmem/methods/densex/index.py", ROOT / "src/groupmem/text.py",
+                ROOT / "src/groupmem/memory/ranking.py",
             )},
             "summary": {"endpoint": args.endpoint, "model": "Qwen/Qwen3-8B", "declared_revision": QWEN_REVISION,
                         "context_tokens": 8192, "enable_thinking": False, "temperature": 0,

@@ -9,8 +9,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from sgmem.data import load_messages, load_questions
-from sgmem.methods.structured.query import build_catalog, query_hints
+from groupmem.data import load_messages, load_questions
+from groupmem.methods.structured.query import build_catalog, query_hints
 
 
 def key(row):

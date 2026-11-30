@@ -1,4 +1,4 @@
-# 系统框架与接口
+# GroupMem：系统框架与接口
 
 ## 总体流程
 
@@ -23,7 +23,7 @@ flowchart LR
 ## 目录职责
 
 ```text
-src/sgmem/
+src/groupmem/
   data.py                 GroupMemBench 消息与题目读取
   text.py                 正文解码与词法分词
   methods/
