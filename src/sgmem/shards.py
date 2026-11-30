@@ -8,8 +8,12 @@ import json
 from pathlib import Path
 import subprocess
 
+from sgmem.data import load_questions
 from sgmem.qa import summarize
-from sgmem.runner import write_json
+from sgmem.methods import METHODS
+from sgmem.runner import question_file, write_json
+
+PUBLISHED_SPLIT = Path('docs/evidence/part12-full-20261105/split.json')
 
 
 def row_key(row):
@@ -27,6 +31,20 @@ def partition_map(split):
     return result
 
 
+def load_frozen_split(path, benchmark, domains, categories):
+    """Select complete cells from a published split, keeping their original labels."""
+    split = json.loads(Path(path).read_text(encoding='utf-8'))
+    cells = {(domain, category) for domain in domains for category in categories}
+    published = {key for key in partition_map(split) if key[:2] in cells}
+    expected = {(domain, category, q['id']) for domain, category in cells
+                for q in load_questions(question_file(benchmark, domain, category), domain, category)}
+    if not expected or published != expected:
+        raise ValueError(f'Frozen split and benchmark disagree in selected cells: '
+                         f'{len(expected - published)} missing, {len(published - expected)} unknown question IDs')
+    return {**split, **{part: [row for row in split[part] if row_key(row) in published]
+                        for part in ('dev', 'test')}}
+
+
 def shard_split(split, index, count):
     """Filter a frozen split; never reshuffle or reassign dev/test membership."""
     if count < 1 or not 0 <= index < count:
@@ -41,8 +59,15 @@ def implementation_signature(root, commit):
     def content(path):
         return subprocess.check_output(['git', '-C', str(root), 'show', f'{commit}:{path}'])
 
-    signature = {path: hashlib.sha256(content(path)).hexdigest() for path in (
-        'src/sgmem/data.py', 'src/sgmem/retrieval.py', 'src/sgmem/qa.py', 'src/sgmem/runner.py')}
+    files = subprocess.check_output(
+        ['git', '-C', str(root), 'ls-tree', '-r', '--name-only', commit, '--', 'src/sgmem'],
+        text=True).splitlines()
+    if 'src/sgmem/retrieval.py' in files:
+        selected = ['src/sgmem/data.py', 'src/sgmem/retrieval.py', 'src/sgmem/qa.py', 'src/sgmem/runner.py']
+        selected += [path for path in ('src/sgmem/query_metadata.py', 'src/sgmem/structured.py') if path in files]
+    else:
+        selected = [path for path in files if path.endswith('.py')]
+    signature = {path: hashlib.sha256(content(path)).hexdigest() for path in selected}
     tree = ast.parse(content('scripts/run_local_baselines.py'))
     nodes = [node for node in ast.walk(tree)
              if isinstance(node, ast.ClassDef) and node.name == 'DirectClient']
@@ -57,16 +82,23 @@ def implementation_signature(root, commit):
     return signature
 
 
-def merge_runs(parts, split_path, output, project_root):
+def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "dense"), partition="all"):
     """Merge completed method directories, refusing missing IDs or mixed protocols."""
     output, split_path = Path(output), Path(split_path)
     if output.exists():
         raise ValueError('Aggregate output already exists')
     split = json.loads(split_path.read_text(encoding='utf-8'))
+    partition_map(split)  # Validate the full reference before restricting its scope.
+    if partition not in ('dev', 'test', 'all'):
+        raise ValueError('Invalid aggregation partition')
+    if not methods or len(set(methods)) != len(methods) or set(methods) - set(METHODS):
+        raise ValueError('Invalid aggregation methods')
+    if partition != 'all':
+        split['test' if partition == 'dev' else 'dev'] = []
     expected = partition_map(split)
     if not expected:
         raise ValueError('Empty reference split')
-    records = {'bm25': {}, 'dense': {}}
+    records = {method: {} for method in methods}
     provenance, resource_runs = [], {}
     reference_protocol = reference_runtime = reference_implementation = None
     for raw_part in parts:
@@ -76,8 +108,8 @@ def merge_runs(parts, split_path, output, project_root):
         method = config['method']
         if method not in records or manifest['status'] != 'complete':
             raise ValueError(f'Incomplete or unknown method: {part}')
-        if config['partition'] != 'all' or config['limit'] is not None:
-            raise ValueError('Only full benchmark shards can be aggregated')
+        if config['partition'] != partition or config['limit'] is not None:
+            raise ValueError('Aggregated shards must cover the requested partition without a limit')
         protocol = {k: v for k, v in config.items()
                     if k not in {'method', 'output', 'project_root', 'benchmark', 'split', 'resume'}}
         protocol['benchmark_commit'] = manifest['benchmark_git']['commit']
@@ -119,7 +151,7 @@ def merge_runs(parts, split_path, output, project_root):
                                          'wall_seconds': run.get('wall_seconds'),
                                          'gpu': run.get('CUDA_VISIBLE_DEVICES')}
     if any(set(rows) != set(expected) for rows in records.values()):
-        raise ValueError('BM25/Dense do not both cover the entire frozen benchmark')
+        raise ValueError('Requested methods do not cover the entire frozen selection')
     output.mkdir(parents=True)
     summary = {}
     for method, rows in records.items():
@@ -140,5 +172,6 @@ def merge_runs(parts, split_path, output, project_root):
         'protocol': reference_protocol, 'runtime': reference_runtime, 'resource_runs': resource_runs,
         'gpu_hours': sum(costs) if all(cost is not None for cost in costs) else None,
         'split_sha256': hashlib.sha256(split_path.read_bytes()).hexdigest(),
+        'merged_split_sha256': hashlib.sha256((output / 'split.json').read_bytes()).hexdigest(),
     })
     return summary
