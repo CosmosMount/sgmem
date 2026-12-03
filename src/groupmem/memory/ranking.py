@@ -1,4 +1,5 @@
 """Export raw-message rankings and before-budget native memory candidates."""
+# Part 3 排名导出。统一候选和证据的接口，使主比较沿用 Part 1 基线的原消息协议。
 
 from contextlib import ExitStack
 import json
@@ -15,6 +16,7 @@ from groupmem.runner import write_json
 from groupmem.methods.structured.retriever import StructuredRetriever, reciprocal_rank_fusion
 
 
+# 主方法共用 50 条原消息候选和前 10 条 QA 证据。预算对照使用 3500 个证据 token。
 METHODS = ("densex", "lightmem", "raptor", "hipporag2")
 ABLATIONS = ("densex-sentences", "lightmem-pre", "raptor-leaf", "hipporag2-dpr")
 CONTEXT_BASES = ("densex", "lightmem", "raptor")
@@ -28,6 +30,8 @@ ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "vs", "fig", "dept
 
 def sentence_records(messages):
     """Produce deterministic sentence units with the same parent IDs as Dense X."""
+    # 切句消融只改变单元构造，后续沿用 Dense X 的编码、父消息聚合及来源校验。
+    # 常见缩写与首字母缩写的句点保留在句中，重复单元只在同一条消息内折叠。
     records = []
     for message in messages:
         text = _content(message)
@@ -65,6 +69,8 @@ class PairedMemoryRetriever:
             self.roles = sorted({message["role"] for message in self.sources.values() if message.get("role")})
 
     def raw_candidates(self, question, asking_user_id=None):
+        # 方法必须投影到完整的唯一原消息候选池，且返回内容与公开源包严格一致。
+        # 保留顺序、分数与方法轨迹，以便重建重排前的输入并定位某个命中来自哪种记忆。
         depth = min(CANDIDATE_DEPTH, len(self.sources))
         if hasattr(self.retriever, "retrieve_with_trace"):
             hits, native_trace = self.retriever.retrieve_with_trace(question, depth, asking_user_id=asking_user_id)
@@ -97,6 +103,8 @@ class PairedMemoryRetriever:
         if not self.compare_metadata:
             return (base,)
 
+        # 将群组、阶段或主题约束与人物约束相交，只在现有原消息池内筛选。
+        # 多个显式群组时，范围由群组集合决定。人物约束优先匹配识别到的说话者，其次是角色。
         plan = self.query_plan(question, asking_user_id)
         groups = {item["name"] for item in plan["matched_names"] if item["field"] == "group"}
         named_fields = [(item["field"], item["name"]) for item in plan["matched_names"] if item["field"] != "group"]
@@ -112,6 +120,7 @@ class PairedMemoryRetriever:
                 if scope and actor:
                     matched.append(position)
 
+        # RRF 按 1/(60 + 名次) 汇合基础与匹配子序列，同分按基础位置。无匹配时沿用基础分数和顺序。
         ids = list(raw)
         if matched:
             order, scores = reciprocal_rank_fusion({"base": range(len(ids)), "metadata": matched})
@@ -125,6 +134,8 @@ class PairedMemoryRetriever:
 
 
 def _native_candidates(retriever, method, sources, domain, question, asking_user_id):
+    # 统一命题、树节点及事实的 ID 和来源结构。RAPTOR 在这里关闭自身节点文本预算，
+    # 由共用 QA 渲染步骤计算包括包装文本在内的实际证据开销。
     if method == "raptor":
         hits = retriever.retrieve_nodes(question, CANDIDATE_DEPTH, asking_user_id=asking_user_id,
                                         max_context_tokens=None)
@@ -159,6 +170,7 @@ def _native_candidates(retriever, method, sources, domain, question, asking_user
 
 
 def export_rankings(retriever, sources, questions, method, output, provenance, *, context_view=None):
+    # 主方法为每题成对写出基础与元数据结果。消融只输出自身。预算对照只导出候选。
     if method not in (*METHODS, *ABLATIONS):
         raise ValueError(f"Unknown memory method: {method}")
     domain = next(iter(sources))[0]
@@ -183,6 +195,7 @@ def export_rankings(retriever, sources, questions, method, output, provenance, *
                 "expected_queries": keys, "completed_queries": 0, "candidate_depth": CANDIDATE_DEPTH, "top_k": TOP_K}
     if context_view is not None:
         manifest.update(top_k=None, context_budget=CONTEXT_BUDGET, context_view=context_view)
+    # 先写出问题全集与未完成清单。每题各输出都落盘后才增加计数，完整运行才标记完成。
     write_json(path, manifest)
     try:
         with ExitStack() as stack:
@@ -193,6 +206,7 @@ def export_rankings(retriever, sources, questions, method, output, provenance, *
                 if context_view == "native":
                     pairs = (_native_candidates(retriever, method, sources, domain, query, asker),)
                 elif context_view == "raw-budget":
+                    # 沿用方法的原消息排名，每条候选恰好回指一个原消息 ID。
                     raw, trace = paired.raw_candidates(query, asker)
                     units = [{"unit_id": source, "text": _content(paired.sources[source]), "score": hit["score"],
                               "source_ids": [source]} for source, hit in raw.items()]
@@ -210,6 +224,7 @@ def export_rankings(retriever, sources, questions, method, output, provenance, *
                 manifest["completed_queries"] += 1
         manifest["status"] = "complete"
     except Exception as exc:
+        # 图查询的识别错误可附带模型响应轨迹。保留失败状态供评测入口拒绝未完成产物。
         manifest["error"] = str(exc)
         if isinstance(getattr(exc, "trace", None), dict):
             manifest["error_trace"] = exc.trace

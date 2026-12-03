@@ -1,4 +1,5 @@
 """Validate public message and query packs before indexing or retrieval."""
+# Part 3 输入边界。原消息和公开问题各有字段白名单，答案与标注证据留在评测侧。
 import hashlib
 from groupmem.text import _content
 
@@ -8,6 +9,7 @@ QUERY_FIELDS = {"domain", "category", "id", "question"}
 
 def source_messages(messages):
     """Index a source pack by domain and ID, which can repeat across domains."""
+    # 文本重复可以来自不同消息。按领域和 ID 检查唯一性，并保留原语料顺序供稳定排序。
     sources = {}
     for message in messages:
         if not isinstance(message, dict) or not all(
@@ -26,11 +28,13 @@ def source_messages(messages):
 
 
 def source_digest(message):
+    # 用与索引相同的正文规范化方式计算单条内容指纹。整包元数据和排列由输入文件指纹绑定。
     return hashlib.sha256(_content(message).encode("utf-8")).hexdigest()
 
 
 
 def public_sources(messages):
+    # 一个检索任务只载入一个领域。未知元数据允许为空，额外字段会被拒绝。
     sources = source_messages(messages)
     if len({domain for domain, _ in sources}) != 1:
         raise ValueError("The message pack must belong to one domain")
@@ -43,6 +47,7 @@ def public_sources(messages):
 
 
 def public_questions(questions, domain):
+    # 分类和 ID 用于覆盖校验。显式允许询问者 ID，但没有目标人物或答案标签字段。
     seen, selected = set(), []
     for question in questions:
         if (not isinstance(question, dict) or set(question) - (QUERY_FIELDS | {"asking_user_id"})

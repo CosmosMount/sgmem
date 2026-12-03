@@ -1,9 +1,12 @@
+# Part 2 失败归因与标注统计。由 CLI 的 annotate/analyze 命令与报告核验脚本复用。
 """Evidence-reviewed failure annotation and descriptive summaries."""
 
 from collections import Counter
 from typing import Any, Iterable
 
 
+# F1 人物混淆，F2 群组混淆，F3 观点归属，F4 回复上下文丢失，F5 时间更新，F6 跨参与者推理。
+# F7 其他检索错误，F8 QA 推理错误，F9 判分争议。F9 保留原判并单列复核。
 FAILURE_TYPES = {
     "F1": "speaker_confusion",
     "F2": "group_confusion",
@@ -25,6 +28,8 @@ def _key(record: dict[str, Any]) -> tuple[str, ...]:
     return values
 
 
+# 按域、题型、题 ID 和方法识别一条结果。同题不同方法可以分别失败。
+# 仅纳入有可解析判决且 official_correct 为 False 的记录，未判定记录单列。
 def _failed_records(records: Iterable[dict[str, Any]]) -> dict[tuple[str, ...], dict[str, Any]]:
     failed: dict[tuple[str, ...], dict[str, Any]] = {}
     seen: set[tuple[str, ...]] = set()
@@ -46,6 +51,7 @@ def _failed_records(records: Iterable[dict[str, Any]]) -> dict[tuple[str, ...], 
     return failed
 
 
+# 保留问题、回答、参考答案与检索轨迹，留出空字段由复核者填写。
 def build_annotation_template(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Create unlabelled rows for judged failures; do not infer labels or evidence."""
     failed = _failed_records(records)
@@ -68,6 +74,7 @@ def build_annotation_template(records: Iterable[dict[str, Any]]) -> list[dict[st
     ]
 
 
+# 要求每条标注对应唯一的判错记录，再汇总已标注记录的主标签与可重叠的多标签。
 def summarize_annotations(
     records: Iterable[dict[str, Any]], annotations: Iterable[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -131,6 +138,7 @@ def summarize_annotations(
             continue
         if not annotator.strip() or chosen not in failure_types:
             raise ValueError(f"Annotated row needs an annotator and primary label in failure_types: {key}")
+        # F9 必须单独标注且位于 evaluation 阶段，避免将判分争议归入检索或 QA 错误。
         if "F9" in failure_types and (failure_types != ["F9"] or stage != "evaluation"):
             raise ValueError(f"Judge disagreements require only F9 and error_stage=evaluation: {key}")
         annotated += 1
@@ -141,6 +149,8 @@ def summarize_annotations(
         labels.update(failure_types)
         stages[stage or "unknown"] += 1
         by_category.setdefault(record["category"], Counter())[chosen] += 1
+        # 只有提供了支持消息 ID 的记录进入证据覆盖统计，分别数任一命中与全部命中。
+        # metadata_could_help 记录复核者的判断，实际修复须通过对照运行验证。
         if evidence:
             retrieved_ids = {
                 item.get("message", {}).get("id")
@@ -161,6 +171,7 @@ def summarize_annotations(
                              "supporting_message_ids": evidence,
                              "notes": row["notes"]})
 
+    # 输出同时保留原判错、已标注、未标注与去除 F9 后的任务失败计数。
     return {
         "taxonomy": FAILURE_TYPES,
         "total_records": len(records),

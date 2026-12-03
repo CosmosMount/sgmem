@@ -1,5 +1,9 @@
 """GroupMemBench QA and judge protocol using a local OpenAI-compatible server."""
 
+# Part 1 / Part 3 共用的问答与评分协议，也是 Part 2 定位错误的边界。
+# 检索命中 -> 格式化上下文 -> QA 回答 -> judge 对照参考答案 -> 分组统计。
+# 回答模型的提示由 build_answer_prompt 构造，参考答案仅在 judge_prompt 中加入。
+
 from __future__ import annotations
 
 import html
@@ -16,6 +20,7 @@ class JudgeFailure(RuntimeError):
 
     def __init__(self, message: str, partial: dict):
         super().__init__(message)
+        # judge 出错时保存已经生成的回答和用量，供 runner 写入失败尝试记录。
         self.partial = partial
 
 
@@ -47,6 +52,7 @@ class LocalClient:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = Request(self.url, data=json.dumps(payload).encode("utf-8"),
                           headers=headers, method="POST")
+        # 每次清空状态，保证这次网络失败时不会误用上一次调用的 token/结束原因。
         self.last_usage = None
         self.last_finish_reason = None
         try:
@@ -69,6 +75,8 @@ class LocalClient:
 
 def format_message(message: dict) -> str:
     """Match the baseline's passage header for the project message schema."""
+    # 基线检索正文后也会把这些元数据交给 QA。Part 3 的区别在于
+    # 检索/排序阶段就利用结构，而非仅在这里给最终上下文加标签。
     tags = [f"user={message.get('speaker') or '?'}"]
     for key, label in (("role", "speaker_role"), ("group", "channel"),
                        ("phase_name", "phase_name"), ("topic", "topic"),
@@ -85,6 +93,8 @@ def format_message(message: dict) -> str:
 def extract_final(text: str) -> str:
     """Use the official baseline's final-line extraction."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    # 从后向前找最终答案，避免把前面的推理过程当成答案。
+    # 找不到标记时沿用官方最后一个非空行的回退规则。
     for line in reversed(lines):
         if line.lower().startswith(("final:", "final answer:")):
             return line.split(":", 1)[1].strip()
@@ -94,6 +104,7 @@ def extract_final(text: str) -> str:
 def parse_judgment(text: str) -> bool | None:
     """Interpret the baseline judge's Correct/Incorrect judgment."""
     final = extract_final(text).lower()
+    # 必须先检查否定词，因为 incorrect 本身也含有 correct 子串。
     if "incorrect" in final or "wrong" in final or "not correct" in final:
         return False
     if "correct" in final:
@@ -103,11 +114,15 @@ def parse_judgment(text: str) -> bool | None:
 
 def official_correct(judge_answer: str) -> bool:
     """Match the benchmark's category summary script, including strict matching."""
+    # 正式准确率使用严格匹配。parse_judgment 用于解释输出及统计 unclear；
+    # 如 "Correct because ..." 能被宽松解析为真，却不满足此处官方计分规则。
     return re.sub(r"[^a-zA-Z]+", "", judge_answer or "").lower() == "correct"
 
 
 def build_answer_prompt(question: dict, documents: list[str]) -> str:
     """Render the benchmark answer prompt from already formatted documents."""
+    # 上下文编号跟随检索顺序，因此同样的消息集合换顺序也可能改变回答。
+    # asking_user_id 是公开问题信息，能帮助解释 "I/my"；这里不会读 question["answer"]。
     passages = "\n\n".join(f"[{i}] {doc}" for i, doc in enumerate(documents, start=1))
     asker = question.get("asking_user_id") or ""
     asker_line = f"Asking user: {asker}\n\n" if asker else ""
@@ -122,6 +137,8 @@ def evaluate_question(question: dict, retrieved: list[dict], answer_client: Loca
                       judge_client: LocalClient, agent_system: str, judge_system: str,
                       *, documents: list[str] | None = None) -> dict:
     """Apply the official prompt layout and judge to one already-retrieved question."""
+    # 十条原消息由 format_message 渲染；原生记忆消融可传入已按 token 预算
+    # 选好的 documents。两种条件共用下面的问答与 judge 提示。
     if documents is None:
         docs = [format_message(item["message"]) for item in retrieved]
     elif not isinstance(documents, list) or not all(isinstance(document, str) for document in documents):
@@ -130,11 +147,14 @@ def evaluate_question(question: dict, retrieved: list[dict], answer_client: Loca
         docs = list(documents)
     answer_prompt = build_answer_prompt(question, docs)
     start = perf_counter()
+    # 512 是回答输出上限，256 是判分输出上限。返回的 length 会保存为截断标记。
     agent_output = answer_client.complete(agent_system, answer_prompt, max_tokens=512)
     answer_seconds = perf_counter() - start
     answer_usage = answer_client.last_usage
     answer_finish_reason = getattr(answer_client, "last_finish_reason", None)
     answer = extract_final(agent_output)
+    # 参考答案从这里开始可见。judge 比较问题、参考答案与预测，
+    # 未直接读取检索上下文，因此模型判分本身也需要 Part 2 的案例核查。
     judge_prompt = (
         f"Question:\n{question['question']}\n\n"
         f"Gold Answer:\n{question['answer']}\n\n"
@@ -173,6 +193,8 @@ def summarize(records: list[dict]) -> dict:
     resolved so missing model calls cannot silently become wrong answers.
     """
     def aggregate(items: list[dict]) -> dict:
+        # API 失败会让 accuracy 暂不可用；正常调用但无法解析的判分仍在分母中。
+        # 这两个状态影响实验完整性和模型表现的解释，应分别回答面试追问。
         failed = sum(item.get("status") == "error" for item in items)
         completed = [item for item in items if item.get("status") != "error"]
         unclear = sum(parse_judgment(item.get("judge_answer", "")) is None
@@ -190,6 +212,7 @@ def summarize(records: list[dict]) -> dict:
             "accuracy": correct / total if total and not failed else None,
         }
 
+    # 同一批记录分别按题型、领域、dev/test 归属统计，避免混用不同分母。
     groups = defaultdict(list)
     domains = defaultdict(list)
     partitions = defaultdict(list)

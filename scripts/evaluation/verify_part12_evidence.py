@@ -1,3 +1,4 @@
+# Part 1/2 紧凑证据验证。离线复算基线表格、失败标注和回复诊断。
 """Recompute published Part 1/2 tables from compact records, without a model or GPU."""
 
 import argparse
@@ -15,6 +16,7 @@ from groupmem.qa import official_correct, summarize
 from analyze_full_baselines import key, paired_summary, read_rows
 
 
+# 仅用已保存回答及判分文本核对 1,430 条运行记录和配对统计。该步骤不重跑推理。
 def verify(folder, benchmark=None):
     records = read_rows(folder / 'outcomes.jsonl')
     expected_metrics = json.loads((folder / 'metrics.json').read_text())
@@ -35,6 +37,7 @@ def verify(folder, benchmark=None):
         subsets = [{k: r for k, r in methods[m].items() if partition == 'all' or r['partition'] == partition}
                    for m in ('bm25', 'dense')]
         assert paired_summary(*subsets) == comparisons[partition]
+    # 按原盐值和分格规则重取 24 道 dev 题，并按题目与方法核对全部 38 条判错标注。
     sample = json.loads((folder / 'failure-sample.json').read_text())
     selected = {key(r) for r in sample['questions']}
     cells = {}
@@ -64,6 +67,7 @@ def verify(folder, benchmark=None):
     failure_summary.pop('examples_with_notes')
     saved_failure = json.loads((folder / 'failure-analysis.json').read_text())
     assert all(saved_failure[k] == value for k, value in failure_summary.items())
+    # 核对正向支持目标与标注一一对应，按保存的前十 ID 复算命中，按明细复算可达性汇总。
     diagnostics = json.loads((folder / 'metadata-diagnostics.json').read_text(encoding='utf-8'))
     diagnostic_rows = diagnostics['rows']
     positive_annotations = {(key(a), a['method']): a for a in annotations if a['target_message_ids']}
@@ -87,6 +91,7 @@ def verify(folder, benchmark=None):
     frozen = {key(row): partition for partition in ('dev', 'test') for row in split[partition]}
     assert all(frozen[key(r)] == r['partition'] for r in records)
     assert abs(sum(x['gpu_hours'] for x in provenance['resource_runs'].values()) - provenance['gpu_hours']) < 1e-10
+    # 若提供固定 checkout，再对原文逐字段校验并重建回复图，核实一跳、二跳及候选池大小。
     if benchmark:
         for domain in sorted({a['domain'] for a in annotations}):
             messages = load_messages(benchmark / f'data/final/{domain}/synthetic_domain_channels_rolevariants_{domain}.json')
@@ -120,6 +125,7 @@ def verify(folder, benchmark=None):
             'gpu_hours': provenance['gpu_hours']}
 
 
+# --evidence 指定紧凑证据目录。可选 --benchmark 增加原文和图结构复核，结果输出 JSON。
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence', type=Path, default=ROOT / 'docs/evidence/part12-full-20261105')

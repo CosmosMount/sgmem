@@ -1,4 +1,5 @@
 """Validate a completed memory ranking and resolve its hits to benchmark messages."""
+# Part 1 / Part 3 共用评测的离线排名入口。Part 3 方法在统一 QA 运行器中通过此处重用排名。
 
 import hashlib
 import json
@@ -17,6 +18,7 @@ RANKING_FIELDS = {*KEY_FIELDS, "question", "asking_user_id", "method", "retrieva
 
 
 def context_protocol(method):
+    # 主比较按固定原消息条数消费结果。预算对照把截取推迟到实际 QA 提示的渲染阶段。
     if method in CONTEXT_METHODS:
         view = "raw-budget" if method.endswith("-raw-budget") else "native"
         return {"view": view, "budget_tokens": CONTEXT_BUDGET, "candidate_depth": CANDIDATE_DEPTH,
@@ -42,6 +44,7 @@ def _source_digest(messages, domain):
 
 
 def _resolve_hits(ranking, originals, top_k):
+    # 排名只声明命中的 ID。正文和元数据以基准原消息为准，拒绝重复、未知 ID 或不完整前 K。
     if not isinstance(ranking, list) or len(ranking) != min(top_k, len(originals)):
         raise ValueError("Precomputed ranking has the wrong number of raw source IDs")
     hits, seen = [], set()
@@ -59,6 +62,7 @@ def _resolve_hits(ranking, originals, top_k):
 
 
 def _validate_units(units, originals, *, raw):
+    # 原生单元允许对应多条来源。原文预算组每单元恰好对应一条，且正文须与基准一致。
     if not isinstance(units, list) or not 1 <= len(units) <= CANDIDATE_DEPTH:
         raise ValueError("Invalid precomputed context candidate count")
     if raw and len(units) != min(CANDIDATE_DEPTH, len(originals)):
@@ -83,6 +87,7 @@ def _validate_units(units, originals, *, raw):
 
 def load_rankings(directories, method, benchmark, expected, top_k):
     """Verify artifacts before QA and return hits keyed by immutable question identity."""
+    # 每个所需领域只接受一个完成清单，校验方法、文件名及预算或 top-k 协议。
     if method not in PRECOMPUTED_METHODS:
         raise ValueError(f"Precomputed rankings are unsupported for {method}")
     needed_domains = {key[0] for key in expected}
@@ -122,6 +127,7 @@ def load_rankings(directories, method, benchmark, expected, top_k):
         if not declared or len(declared) != len(membership):
             raise ValueError(f"Duplicate or empty precomputed membership: {manifest_path}")
 
+        # 从固定基准重建语料摘要和问题身份，避免把另一份语料或另一批措辞的排名混入。
         messages = load_messages(benchmark / "data/final" / domain / f"synthetic_domain_channels_rolevariants_{domain}.json")
         if not messages or _source_digest(messages, domain) != manifest.get("messages_sha256"):
             raise ValueError(f"Precomputed source digest differs from the benchmark corpus for {domain}")
@@ -132,6 +138,7 @@ def load_rankings(directories, method, benchmark, expected, top_k):
                     for row in load_questions(question_file(benchmark, domain, category), domain, category)}
         ranking_path = directory / filename
         ranking_bytes = ranking_path.read_bytes()
+        # 校验清单声明的每一行，仅把本次 QA 要用的问题加入回放映射。
         seen = set()
         for line in ranking_bytes.splitlines():
             row = json.loads(line)
@@ -155,6 +162,7 @@ def load_rankings(directories, method, benchmark, expected, top_k):
                               "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
                               "ranking_sha256": hashlib.sha256(ranking_bytes).hexdigest(),
                               "source_pack_sha256": manifest["messages_sha256"]}
+    # 必须覆盖全部所选问题。缺题直接报错，避免后续只统计成功匹配的子集。
     if records.keys() != expected.keys():
         missing = sorted(expected.keys() - records.keys())
         raise ValueError(f"Precomputed rankings omit {len(missing)} QA-selected questions, first: {missing[:3]}")

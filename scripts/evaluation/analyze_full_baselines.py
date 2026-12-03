@@ -1,3 +1,4 @@
+# Part 1/2 基线证据导出。读取完整归档，复算基线指标、配对结果与 dev 失败样本。
 """Audit completed local baselines and export compact, reproducible course evidence.
 
 This script only reads saved predictions. It never calls an LLM or tunes a retriever.
@@ -32,6 +33,7 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
 
+# 同题对齐后，以 BM25 正确且 Dense 错误为 +1，反向为 −1。仅不一致对进入精确 McNemar 检验。
 def paired_summary(left, right):
     ids = sorted(left)
     assert set(left) == set(right)
@@ -53,6 +55,7 @@ def paired_summary(left, right):
             'caveat': 'Question-level descriptive uncertainty; shared dialogue and related questions are not independent.'}
 
 
+# 基线图使用 all=715，失败图使用排除 4 条 F9 后的 34 条 dev 失败记录。
 def plot_tables(output, metrics, failures):
     import matplotlib
     matplotlib.use('Agg')
@@ -89,6 +92,8 @@ def plot_tables(output, metrics, failures):
     plt.close(fig)
 
 
+# --bundle 指向解压的完整运行归档，--output 保存紧凑证据。
+# 可选 --archive 记录归档身份，--annotations 汇总失败，--plots 随标注输出绘图。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True, help='Extracted full evidence archive')
@@ -105,6 +110,7 @@ def main():
     split = json.loads((combined / 'split.json').read_text())
     partitions = {key(row): p for p in ('dev', 'test') for row in split[p]}
     assert len(partitions) == sum(len(split[p]) for p in ('dev', 'test')) == 715
+    # 合并结果逐题对回原始 BM25 与两份 Dense 分片，验证覆盖、判决及十个唯一候选。
     maps, metrics, all_records, profiles = {}, {}, [], {}
     compact = []
     for method in ('bm25', 'dense'):
@@ -147,6 +153,8 @@ def main():
         selected = {m: {k: r for k, r in rows.items() if name == 'all' or r['partition'] == name}
                     for m, rows in maps.items()}
         comparisons[name] = paired_summary(selected['bm25'], selected['dense'])
+    # 在 dev 中按领域和题型分格，每个有基线失败的格子用最小加盐 SHA256 固定选一道题。
+    # 每题对应两个方法，正式样本为 24 题、48 条运行记录，其中 38 条判错。
     cells = defaultdict(list)
     for k, row in maps['bm25'].items():
         if row['partition'] == 'dev' and not (row['official_correct'] and maps['dense'][k]['official_correct']):
@@ -181,6 +189,7 @@ def main():
     if args.archive:
         provenance['raw_archive'] = {'name': args.archive.name, 'bytes': args.archive.stat().st_size,
                                      'sha256': hashlib.sha256(args.archive.read_bytes()).hexdigest()}
+    # 生成日志的键为题目、方法、阶段。归档中每个方法每题应有一次回答和一次判分。
     call_ids = set()
     for r in run_roots:
         run_config = json.loads((r / 'run-config.json').read_text())
@@ -200,6 +209,7 @@ def main():
                 provenance['index_seconds'][r.name + '/' + method] = manifest.get('index_seconds_by_domain', {})
     assert call_ids == {(*key(r), r['method'], stage) for r in all_records for stage in ('answer', 'judge')}
     save(args.output / 'provenance.json', provenance)
+    # 标注应恰好覆盖样本中判错的记录，汇总分母同时保留全 dev 与已复核样本。
     if args.annotations:
         annotations = read_rows(args.annotations)
         selected_failures = {(r['domain'], r['category'], r['question_id'], r['method'])
@@ -212,6 +222,8 @@ def main():
         analysis.update(sample_questions=len(sample_ids), sample_records=2 * len(sample_ids),
                         sample_failed_records=len(selected_failures), annotation_provenance='AI-assisted source review; not human gold labels')
         save(args.output / 'failure-analysis.json', analysis)
+        # 用支持消息 ID 追到固定数据源，沿双向回复边测可达性，分别统计 top-10、一跳与二跳。
+        # 扩展图仅供事后诊断，无最终 top-10 截断或 QA 复跑。
         evidence, diagnostics = {}, []
         for domain in sorted({r['domain'] for r in annotations}):
             messages = load_messages(ROOT / f'external/GroupMemBench/data/final/{domain}/synthetic_domain_channels_rolevariants_{domain}.json')

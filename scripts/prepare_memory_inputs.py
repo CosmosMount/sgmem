@@ -1,4 +1,5 @@
 """Export label-free inputs for Dense X, LightMem, RAPTOR and HippoRAG 2."""
+# Part 3 数据准备入口。生成可核对的公开消息和问题 JSONL，供索引构建与检索使用。
 
 import argparse
 from collections import Counter
@@ -18,6 +19,7 @@ from groupmem.shards import PUBLISHED_SPLIT, load_frozen_split, row_key
 
 
 def write_rows(path, rows):
+    # 按固定字段排列、UTF-8 和换行计算写出字节的摘要，使下游能按原顺序重建指纹。
     digest = hashlib.sha256()
     with path.open("xb") as handle:
         for row in rows:
@@ -34,6 +36,7 @@ def prepare(output, benchmark, split_path, partition="dev", audit_per_domain=50)
         raise ValueError("Use dev/test and a positive source audit sample size")
     if output.exists():
         raise FileExistsError(f"Output already exists: {output}")
+    # 冻结划分定义问题集合。dev 与 test 沿用基准提供的完整领域语料，可以共用索引。
     split = load_frozen_split(split_path, benchmark, DOMAINS, CATEGORIES)
     selected = {row_key(row) for row in split[partition]}
     queries = []
@@ -43,6 +46,7 @@ def prepare(output, benchmark, split_path, partition="dev", audit_per_domain=50)
             for q in questions:
                 if row_key(q) in selected:
                     # Category and ID identify the record, not features for retrieval.
+                    # 显式复制字段，使原始问题对象中的参考答案与标注证据无法进入公开源包。
                     queries.append({key: q[key] for key in (
                         "domain", "category", "id", "question", "asking_user_id")})
     if {row_key(row) for row in queries} != selected:
@@ -73,6 +77,7 @@ def prepare(output, benchmark, split_path, partition="dev", audit_per_domain=50)
             raise ValueError(f"Empty corpus: {domain}")
         filename = f"messages-{domain}.jsonl"
         manifest["files"][filename] = write_rows(output / filename, messages)
+        # 相同正文只用于统计重复程度，导出保留每个消息 ID 及其身份信息。
         bodies = [html.unescape(row["content"]).strip() for row in messages]
         counts = Counter(bodies)
         manifest["domains"][domain] = {
@@ -84,12 +89,14 @@ def prepare(output, benchmark, split_path, partition="dev", audit_per_domain=50)
             "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }
         # Reset per domain so adding another domain does not change an existing sample.
+        # 用于抽取质量复核的随机样本只依赖消息与固定种子，避免按题目答案挑样本。
         indices = random.Random(42).sample(range(len(messages)), min(audit_per_domain, len(messages)))
         audit.extend(messages[i] for i in sorted(indices))
     filename = f"queries-{partition}.jsonl"
     manifest["files"][filename] = write_rows(output / filename, queries)
     manifest["files"]["extraction-audit.jsonl"] = write_rows(output / "extraction-audit.jsonl", audit)
     manifest["source_audit"]["total"] = len(audit)
+    # 语料、问题、审查样本均写出后，才把状态切换为可交给下一步的完成产物。
     manifest["status"] = "complete"
     write_json(output / "manifest.json", manifest)
     return manifest

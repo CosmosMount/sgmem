@@ -1,4 +1,5 @@
 """GroupMemBench adapter for the pinned, patched official LightMem pipeline."""
+# Part 3 LightMem。分群构建压缩、短期抽取和长期记忆，保存 sleep 前后快照供同域检索。
 
 from __future__ import annotations
 
@@ -64,6 +65,7 @@ def _read_rows(path):
 
 
 def _instant(timestamp):
+    # 比较的是 UTC 时间点。无时区的基准时间按 UTC 解读，相同时刻不建立更新关系。
     if timestamp.endswith("Z"):
         timestamp = timestamp[:-1] + "+00:00"
     instant = datetime.fromisoformat(timestamp)
@@ -71,6 +73,7 @@ def _instant(timestamp):
 
 
 def _normalize(messages):
+    # 保留消息身份与元数据，按领域、群组、UTC 时间和 ID 确定入库顺序。
     rows = []
     seen = set()
     for row in messages:
@@ -97,6 +100,7 @@ def _normalize(messages):
 
 
 def _turn(row):
+    # 满足上游双角色轮次接口。真实消息始终作为 user 输入，附加空 assistant，不引入新的对话事实。
     content = html.unescape(row["content"]).strip()
     if not content:
         raise ValueError(f"Empty source message after normalization: {row['id']}")
@@ -122,6 +126,7 @@ def _git(upstream, *args):
 
 
 def _verify_upstream(upstream, patch=PATCH):
+    # 固定提交之外只接受项目声明的补丁，逐文件校验后才允许从该工作区导入。
     upstream = Path(upstream).resolve()
     if _git(upstream, "rev-parse", "HEAD") != UPSTREAM_COMMIT:
         raise ValueError(f"Use official LightMem revision {UPSTREAM_COMMIT}")
@@ -210,6 +215,7 @@ class E5Encoder:
             length = self._token_count(prefixed)
             chunks = None
             if length > E5_MAX_TOKENS:
+                # 长事实无损分块，每片都计入 E5 前缀。查询与轮次向量超长时直接失败。
                 if use != "passage":
                     raise ValueError(f"E5 LightMem {use} has {length} tokens and exceeds {E5_MAX_TOKENS}")
                 chunks = self._split_passage(prefix, text)
@@ -220,6 +226,7 @@ class E5Encoder:
             if chunks is not None:
                 if array.shape != (len(chunks), DIMENSIONS) or not np.isfinite(array).all():
                     raise ValueError("Invalid E5 LightMem passage chunk embeddings")
+                # 正文 token 数用于分块加权，平均向量再归一化，以保持余弦检索的尺度。
                 weights = [self._token_count(chunk, special=False) for chunk in chunks]
                 average = np.average(array, axis=0, weights=weights)
                 norm = np.linalg.norm(average)
@@ -246,6 +253,7 @@ class E5Encoder:
 
 
 def _config(collection, *, endpoint, model, embedding_model, compressor_model, device, seed):
+    # 上游压缩和分段可共享 LLMLingua-2，flat 抽取由本地 Qwen 生成，长期库用临时 Qdrant。
     return {
         "pre_compress": True,
         "pre_compressor": {
@@ -293,6 +301,7 @@ def _config(collection, *, endpoint, model, embedding_model, compressor_model, d
 
 def _complete_response(create, params):
     """Retry a truncated response once; count both attempts in token usage."""
+    # 首次达到长度上限才允许扩大输出一次。保留两次实际用量，后续由调用方验证结构。
     totals = Counter()
     for attempt in range(2):
         response = create(**dict(params, max_tokens=params["max_tokens"] * (attempt + 1)))
@@ -345,6 +354,7 @@ class _NativeWorker:
             compressor.model_name = "bert-base-multilingual-cased"
             self.memory.text_embedder = E5Encoder(self.memory.text_embedder.model)
         else:
+            # 完成上一群组入库并清空缓冲后，重用模型，换用独立向量库并重置局部编号。
             self.memory.embedding_retriever.client.close()
             self.memory.embedding_retriever = self.qdrant(self.qdrant_config(
                 collection_name=name, path=":memory:", embedding_model_dims=DIMENSIONS, on_disk=True,
@@ -359,6 +369,7 @@ def _stem(domain, group):
 
 
 def _point_sources(point, channel):
+    # 每条记忆必须保留一个首位锚点。所有来源都要能在当前群组原消息中复核。
     identity, payload = point.get("id"), point.get("payload", {})
     anchor = payload.get("anchor_dia_id")
     sources = payload.get("source_ids")
@@ -374,6 +385,7 @@ def _point_sources(point, channel):
 
 
 def _snapshot(memory, channel):
+    # 快照保存事实文本和单位向量，元数据从锚点原消息回查，避免用生成的身份替代原字段。
     points = sorted(memory.embedding_retriever.get_all(), key=lambda entry: entry["id"])
     entries = []
     vectors = []
@@ -397,6 +409,7 @@ def _snapshot(memory, channel):
 
 
 def _ingest_group(memory, rows):
+    # 保留原方法的压缩、分段和抽取调用，外层采集 token、边界、源轮次与写入顺序。
     channel = {row["id"]: row for row in rows}
     compression = Counter()
     source_compress = memory.compressor.compress
@@ -454,6 +467,7 @@ def _ingest_group(memory, rows):
         for row in rows:
             counts = memory.add_memory(_turn(row))
             counters["extraction_calls"] += counts["api_call_nums"]
+        # 存量不足阈值时也需处理末尾缓冲，否则会漏掉最后几个真实轮次。
         counts = memory.add_memory([], force_segment=True, force_extract=True)
         counters["extraction_calls"] += counts["api_call_nums"]
     finally:
@@ -467,6 +481,7 @@ def _ingest_group(memory, rows):
     if (compression["input_turns"] != len(rows) or memory.senmem_buffer_manager.buffer
             or memory.senmem_buffer_manager.big_buffer or memory.shortmem_buffer_manager.buffer):
         raise RuntimeError("LightMem did not finish ingesting its complete channel")
+    # 此检查验证抽取器收到完整历史。事实文本是否保留每个来源的细节仍由抽取质量决定。
     if extracted_ids != list(channel):
         raise RuntimeError("LightMem extraction did not receive every source turn in channel order")
     token_end = memory.get_token_statistics()["llm"]["add_memory"]
@@ -484,6 +499,8 @@ def _ingest_group(memory, rows):
 
 def _ingestion_checkpoint(path, memory, rows, ingestion=None):
     """Save or restore the exact pre-sleep store; never persist a partial update pass."""
+    # 保存原始插入向量和向量库实际存储值。恢复时重放插入顺序并逐元素核对归一化结果，
+    # 避免近邻同分顺序发生变化，从而改变 sleep 候选。
     identity = hashlib.sha256(_json(rows).encode()).hexdigest()
     channel = {row["id"]: row for row in rows}
     if ingestion is not None:
@@ -530,6 +547,7 @@ def _ingestion_checkpoint(path, memory, rows, ingestion=None):
 
 
 def _build_group(memory, rows, score_threshold, checkpoint):
+    # 单群组先完成并持久化抽取，再执行 sleep。失败重试从完整 pre 状态开始。
     channel = {row["id"]: row for row in rows}
     reused = checkpoint.is_file()
     if reused:
@@ -545,6 +563,8 @@ def _build_group(memory, rows, score_threshold, checkpoint):
     event_lock = Lock()
     update = memory.manager._call_update_llm
 
+    # 固定补丁先选一条较晚证据。矛盾删除目标，补充时重写并重新编码，等价或无关时保留。
+    # 改写恰到 1024 字符时保留原目标并记录长度拒绝，结构错误或超过该值会失败。
     def audited_update(prompt, target, candidates):
         target_sources = _point_sources(target, channel)
         candidate_sources = [_point_sources(point, channel) for point in candidates]
@@ -563,6 +583,8 @@ def _build_group(memory, rows, score_threshold, checkpoint):
         return result
 
     started = perf_counter()
+    # 补丁先在同群近邻中建立由新指向旧的队列，再按阈值反查每个旧目标的高分新来源，
+    # 每个目标最多将十条候选交给模型。
     memory.construct_update_queue_all_entries(top_k=20, keep_top_n=10)
     queue_seconds = perf_counter() - started
 
@@ -600,6 +622,7 @@ def _build_group(memory, rows, score_threshold, checkpoint):
 
 
 def _check_updates(pre, post, events):
+    # 用 pre 快照独立核对目标、入选证据和时间关系，再检查 post 是否兑现记录的操作。
     source = {row["id"]: row for row in pre}
     surviving = {row["id"]: row for row in post}
     by_target = {event["target"]: event for event in events}
@@ -634,6 +657,7 @@ def _check_updates(pre, post, events):
             if actual is not None:
                 raise RuntimeError(f"LightMem deletion did not remove {identity}")
             continue
+        # 延续锚点顺序，新增选中的证据来源并去重。可追溯的合并仍可能漏掉原事实细节。
         evidence = ([source[event["selected_candidate"]]["source_ids"]]
                     if "selected_candidate" in event else event["candidate_source_ids"])
         expected = list(dict.fromkeys(item for items in [row["source_ids"], *evidence] for item in items))
@@ -642,6 +666,7 @@ def _check_updates(pre, post, events):
 
 
 def _write_group(path, result, domain, group):
+    # 一次替换提交同组的 pre/post、向量和更新事件，完整产物才会被恢复路径直接复用。
     pre, post, events, metrics = result
     temporary = path.with_suffix(".tmp")
     with temporary.open("wb") as output:
@@ -674,6 +699,7 @@ def _write_manifest(path, data):
 
 
 def _build_index(messages, output, protocol, new_group, *, resume=False, score_threshold=0.9):
+    # 语料身份与实际配置必须匹配才能恢复。先复用完整组，再从缺失组的 pre 检查点继续。
     rows = _normalize(messages)
     source_bytes = "".join(_json(row) + "\n" for row in rows).encode()
     groups = defaultdict(list)
@@ -689,6 +715,7 @@ def _build_index(messages, output, protocol, new_group, *, resume=False, score_t
                    for domain, group in groups],
     }
     if resume:
+        # 协议内含适配器文件指纹，代码被重新格式化或只加注释也会让旧检查点身份不匹配。
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if any(manifest.get(key) != value for key, value in expected.items()):
             raise ValueError("LightMem resume inputs or configuration changed")
@@ -742,6 +769,7 @@ def build_lightmem(messages, output, *, upstream, endpoint, model, embedding_mod
         "endpoint": _endpoint(endpoint), "model": model, "embedding_model": str(embedding_model),
         "compressor_model": str(compressor_model), "device": device, "seed": seed,
     }
+    # 把适配器、补丁、模型文件及行为参数写入身份，区分抽取、编码、睡眠策略和运行环境。
     protocol = {
         "adapter_sha256": _file_digest(Path(__file__)),
         **options, "upstream_commit": UPSTREAM_COMMIT, "patch_sha256": patch_hash,
@@ -776,6 +804,7 @@ class LightMemIndex:
 
     @classmethod
     def load(cls, path, domain, *, stage="post", encoder=None, device="cpu"):
+        # 读取同一领域的所有群组快照，避免用标注群组缩小检索范围。pre 属于 sleep 消融。
         if stage not in STAGES:
             raise ValueError(f"Unknown LightMem snapshot: {stage}")
         path = Path(path)
@@ -830,6 +859,8 @@ class LightMemIndex:
 
     def retrieve(self, query, top_k, *, asking_user_id=None):
         """Rank distinct original messages by their best scoring memory entry."""
+        # 从最高分事实向下展开来源，第一个命中即该原消息的最高事实分数。
+        # sleep 后可用来源可能减少。达不到请求的唯一原消息数时显式失败。
         if top_k < 1:
             raise ValueError("top_k must be positive")
         scores, order = self._rank(query, asking_user_id)
@@ -850,6 +881,7 @@ class LightMemIndex:
 
     def retrieve_native(self, query, top_k, *, asking_user_id=None):
         """Return factual entries and their source IDs for the native context track."""
+        # 原生预算组保留事实文本和全部来源，避免只按锚点归因。
         if top_k < 1:
             raise ValueError("top_k must be positive")
         scores, order = self._rank(query, asking_user_id)

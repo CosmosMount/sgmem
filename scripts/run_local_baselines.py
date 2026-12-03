@@ -1,5 +1,10 @@
 """Run retrieval methods with shared local Qwen answering and evaluation."""
 
+# Part 1 / Part 3 的正式本地 QA 入口，同时产生 Part 2 分析所需的逐题记录。
+# main 先固定题目与模型身份，再创建 DirectClient，逐方法调用同一个 runner.run。
+# 重要输出依次是 run-config.json、generation-audit.jsonl 和各方法目录下的
+# predictions.jsonl / metrics.json。建库与离线排名由各记忆方法另行完成。
+
 import argparse
 import hashlib
 import importlib.metadata as metadata
@@ -63,6 +68,8 @@ def main():
         parser.error('Question sharding requires --full')
     if not args.full and args.partition in ('test', 'all'):
         parser.error('Small pilots use dev; select --full to run test or all')
+    # 小样本默认只用 dev；--full 默认包含两部分，冻结 test 时需显式指定 --partition test。
+    # limit 是每个领域×题型的题数上限。seed 控制生成，题目归属来自已有 split。
     args.partition = args.partition or ('all' if args.full else 'dev')
     args.split = str(Path(args.split).resolve())
     for path in (args.model, args.embedding_model):
@@ -76,6 +83,7 @@ def main():
     source = runner._git_info(ROOT)
     benchmark = ROOT / 'external/GroupMemBench'
     frozen_path = Path(args.split)
+    # 先按公布划分选领域和题型，再做分片。不同卡拿到的题目互斥，dev/test 身份固定。
     full_split = load_frozen_split(frozen_path, benchmark, args.domains, args.categories)
     scope = full_split
     if args.partition != 'all':
@@ -84,6 +92,7 @@ def main():
     split = shard_split(scope, args.shard_index, args.shards)
     if not (split['dev'] or split['test']):
         parser.error('No questions in this shard; reduce --shards or change the selection')
+    # 完整运行要求项目和基准都有可追溯提交。参数校验在模型加载前完成。
     if args.full and (not source['commit'] or source['status'] or runner._git_info(benchmark)['status']):
         parser.error('Full runs require a committed, clean project and benchmark')
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -95,6 +104,7 @@ def main():
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable; select --device cpu or a GPU environment")
     embedding_sha = None
+    # hybrid 对照必须使用冻结的 E5 权重。revision 描述来源，权重哈希核对本地内容。
     if any(method.startswith('hybrid') for method in args.methods):
         frozen = json.loads((ROOT / 'docs/evidence/ordered-reply-dev.json').read_text())['model']
         embedding_sha = hashlib.sha256((Path(args.embedding_model) / 'model.safetensors').read_bytes()).hexdigest()
@@ -104,6 +114,8 @@ def main():
     torch.set_num_interop_threads(1)
     output.mkdir(parents=True, exist_ok=args.resume)
     started = time.perf_counter()
+    # 结果追溯从此清单开始。非思考模式、温度和输出长度同时作用于各方法，
+    # 报告中的差异才能对应检索条件；具体是否可复现还要核对软件与模型文件。
     details = {
         'purpose': f'full selected benchmark ({args.partition})' if args.full else 'small development pilot, not final evaluation',
         "backend": "in-process Transformers; no HTTP server",
@@ -144,6 +156,8 @@ def main():
     details["tracked_patch_sha256"] = hashlib.sha256(patch).hexdigest()
     config_path = output / 'run-config.json'
     split_path = output / 'split.json'
+    # 续跑复核参数、源码、软件、权重身份与实际题号。
+    # 即使改动仅为注释，源码哈希也会变化，旧检查点需用原始提交恢复。
     if args.resume:
         previous = json.loads(config_path.read_text(encoding='utf-8'))
         for key in ('arguments', 'project_git', 'benchmark_git', 'source_split_sha256', 'script_sha256', 'packages', 'tracked_patch_sha256', 'model_files', 'embedding_weight_sha256'):
@@ -163,6 +177,8 @@ def main():
     runner.write_json(config_path, details)
     cpu_started = time.process_time()
     try:
+        # 一次加载 Qwen，为所有方法的回答与判分共用。CUDA 用 BF16，CPU 用 FP32。
+        # tokenizer 还用于原生记忆 token 预算及实际生成提示的审计。
         tokenizer = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
         dtype = torch.bfloat16 if args.device == "cuda" else torch.float32
         model = AutoModelForCausalLM.from_pretrained(
@@ -172,6 +188,8 @@ def main():
         eos_ids = set(eos_ids if isinstance(eos_ids, list) else [eos_ids])
         print(f"Qwen ready in {time.perf_counter() - started:.1f}s", flush=True)
 
+        # 适配 qa.LocalClient 的 complete 接口，但直接调用本地 Transformers。
+        # runner 将题目身份与 attempt 写入 context，用于将生成日志关联回逐题结果。
         class DirectClient:
             def __init__(self, *unused, **kwargs):
                 self.last_usage = None
@@ -182,6 +200,7 @@ def main():
             def complete(self, system_prompt, user_prompt, max_tokens):
                 self.last_usage = None
                 self.last_finish_reason = None
+                # 使用模型自带的聊天模板并关闭 thinking，保存的哈希针对最终完整提示。
                 prompt = tokenizer.apply_chat_template(
                     [{"role": "system", "content": system_prompt},
                      {"role": "user", "content": user_prompt}],
@@ -189,8 +208,11 @@ def main():
                 )
                 batch = tokenizer(prompt, return_tensors="pt").to(args.device)
                 n_input = batch.input_ids.shape[1]
+                # 输入加最大输出必须在上下文窗口内，超长题直接留下错误。
                 if n_input + max_tokens > model.config.max_position_embeddings:
                     raise ValueError("Prompt exceeds model context; no silent truncation")
+                # 每次调用重新固定种子，使不同方法遇到同提示时尽量可比。
+                # 这仍依赖记录中的硬件与软件运行环境。
                 torch.manual_seed(args.seed)
                 if args.device == "cuda":
                     torch.cuda.manual_seed_all(args.seed)
@@ -200,11 +222,15 @@ def main():
                         **batch, do_sample=True, temperature=0.2, top_p=1.0, top_k=0,
                         max_new_tokens=max_tokens, pad_token_id=tokenizer.eos_token_id,
                     )
+                # generate 返回“输入+输出”，此处只解码新生成部分。
+                # 最后 token 是否为 EOS 决定 stop/length，并连同用量保留。
                 generated = result[0, n_input:]
                 ended = int(generated[-1]) in eos_ids
                 self.last_finish_reason = "stop" if ended else "length"
                 self.last_usage = {"prompt_tokens": n_input, "completion_tokens": len(generated),
                                    "total_tokens": int(result.shape[1])}
+                # QA 固定 max_tokens=512，judge 固定 256，因此可据此标记阶段。
+                # 若追问报告某题，先按题目/方法/attempt 找到这里的提示哈希和结束原因。
                 with (output / "generation-audit.jsonl").open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps({
                         'question': self.context,
@@ -216,6 +242,7 @@ def main():
                     }) + "\n")
                 return tokenizer.decode(generated, skip_special_tokens=True)
 
+        # 每个方法必须完成同一组题目，才能汇总为一份配对比较。
         paired_ids = None
         summary = {}
         for method in args.methods:
@@ -236,6 +263,7 @@ def main():
                 model_provenance={'qa_revision': args.model_revision, 'embedding_revision': args.embedding_revision,
                                   'files': details['model_files']},
             )
+            # 离线记忆方法带入预计算排名；在线方法由 runner 调用实际检索器。
             if method in PRECOMPUTED_METHODS:
                 run_args.precomputed = args.precomputed
             run_path = runner.run(run_args, client_factory=DirectClient)
@@ -256,6 +284,8 @@ def main():
         runner.write_json(output / 'benchmark-summary.json', summary)
         details["finished"] = True
     finally:
+        # 即便中断也记录本次占用时间，续跑累加 sessions。GPU-hours 按单卡墙钟
+        # 时间计算；若外层 GPU 调度账本已包含此 run，总账应择一统计，避免重复。
         elapsed = time.perf_counter() - started
         details['sessions'].append({'wall_seconds': elapsed, 'cpu_seconds': time.process_time() - cpu_started,
                                     'ended_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})

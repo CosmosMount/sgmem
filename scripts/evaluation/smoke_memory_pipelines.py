@@ -1,3 +1,4 @@
+# Part 3 记忆管线小规模验证。用一个公开语料窗口执行真实索引与检索，产出组件覆盖和追溯记录。
 """Exercise real indexing and retrieval on a declared public message window, without QA labels."""
 
 import argparse
@@ -19,6 +20,7 @@ E5_REVISION = "ffb93f3bd4047442299a41ebb6fa998a38507c52"
 QWEN_REVISION = "b968826d9c46dd6066d109eabc6255188de91218"
 
 
+# 每次必须返回十条不同的原始消息，按域和 ID 对回来源，防止摘要或图节点误当原文。
 def check_hits(hits, sources):
     ids = [hit["message"]["id"] for hit in hits]
     if len(ids) != 10 or len(set(ids)) != 10:
@@ -30,6 +32,7 @@ def check_hits(hits, sources):
     return [{"message_id": hit["message"]["id"], "score": hit["score"]} for hit in hits]
 
 
+# 把分段、编码、抽取及 sleep 的调用和变更从 manifest 汇总为执行覆盖。
 def lightmem_coverage(manifest):
     metrics = manifest["metrics"]
     return {
@@ -50,6 +53,7 @@ def run(args):
     if len({row["domain"] for row in messages}) != 1:
         raise ValueError("Use one public domain window")
     args.output.mkdir(parents=True, exist_ok=False)
+    # 前三条消息正文充当测试查询，不读取正式问题或金标。部分索引分支会调用本地模型端点。
     queries = [row["content"] for row in messages[:3]]
     summary = {"messages_sha256": hashlib.sha256(raw).hexdigest(), "source_count": len(messages),
                "qa_scoring": False, "queries": queries, "methods": {}}
@@ -102,6 +106,7 @@ def run(args):
                         row["trace"]["recognition"]["mode"] == "ppr" for row in result["retrievals"])}
                 finally:
                     retriever.close()
+            # 各方法按应覆盖的阶段检查。sleep 发起调用即可覆盖其流程，实际更新或删除可以为零。
             missing = [step for step, count in coverage.items() if step != "sleep_mutations" and not count]
             summary["methods"][method] = {
                 "status": "incomplete_coverage" if missing else "complete",
@@ -117,6 +122,8 @@ def run(args):
     return int(any(row["status"] != "complete" for row in summary["methods"].values()))
 
 
+# --messages 指定公开 JSONL 窗口，--vendor 和模型路径/端点指向本地组件。
+# --methods 选管线，--output 指定新目录，其中 summary.json 保留覆盖、错误和检索轨迹。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--messages", type=Path, required=True)

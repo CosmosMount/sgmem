@@ -1,5 +1,9 @@
 """Load GroupMemBench messages and question files without exposing labels to retrieval."""
 
+# Part 1 的数据入口，Part 2 的来源核对和 Part 3 的索引也使用同一消息结构。
+# 消息读取后仍保留原 ID、原文和元数据，后续可以从预测追溯到原始对话。
+# 问题与答案由评测入口一并加载；检索器实际接收哪些字段由 runner.run 控制。
+
 from __future__ import annotations
 
 import json
@@ -14,6 +18,8 @@ def load_messages(path: str | Path) -> list[dict[str, Any]]:
     if not isinstance(channels, dict):
         raise ValueError(f"Expected a channel-to-messages object in {path}")
 
+    # 输入是一整个领域的 {群组名: 消息列表}。领域由调用方给出，
+    # 因而这里在领域内检查 ID 唯一；跨领域使用时还需连同 domain 标识消息。
     messages = []
     ids: set[str] = set()
     for channel, entries in channels.items():
@@ -31,6 +37,7 @@ def load_messages(path: str | Path) -> list[dict[str, Any]]:
             content = message.get("content")
             if not isinstance(content, str):
                 raise ValueError(f"Missing or invalid content for message {message_id!r}")
+            # get() 保留缺失字段为 None，避免把推测的人物、时间或回复关系当成事实。
             messages.append({
                 "id": message_id,
                 "content": content,
@@ -42,6 +49,8 @@ def load_messages(path: str | Path) -> list[dict[str, Any]]:
                 "phase_name": message.get("phase_name"),
                 "topic": message.get("topic"),
             })
+    # 与官方加载顺序一致。检索分数相同时，稳定排序会使用这一原始顺序。
+    # 当前基准共享每域完整历史，这一步排序本身没有实现逐题时间过滤。
     messages.sort(key=lambda m: (m["group"], m["timestamp"] or "", m["id"]))
     return messages
 
@@ -52,6 +61,8 @@ def load_questions(path: str | Path, domain: str, category: str) -> list[dict[st
     Question IDs are unique within a domain/category file, not across domains.
     Callers must identify a question with (domain, category, id).
     """
+    # JSONL 一行一道题；返回的 answer 供 judge 和事后分析使用。
+    # 题号可能在别的领域或题型中重用，完整身份是 (domain, category, id)。
     questions = []
     ids: set[str] = set()
     with Path(path).open(encoding="utf-8") as file:

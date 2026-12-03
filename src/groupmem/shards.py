@@ -1,5 +1,8 @@
 """Disjoint question selection and strict aggregation of local baseline runs."""
 
+# Part 1 / Part 3 共用的固定划分与多卡结果合并。
+# 题目身份用 (domain, category, id)，分片在固定划分内分工，最后严格检查覆盖。
+
 from __future__ import annotations
 
 import ast
@@ -17,10 +20,12 @@ PUBLISHED_SPLIT = Path('docs/evidence/part12-full-20261105/split.json')
 
 
 def row_key(row):
+    # 原问题用 id，预测用 question_id，统一后才能逐题配对、排重和追溯。
     return row['domain'], row['category'], row.get('question_id', row.get('id'))
 
 
 def partition_map(split):
+    # 同时发现分区内重复与 dev/test 交叉，防止同一题被统计两次。
     result = {}
     for partition in ('dev', 'test'):
         for row in split[partition]:
@@ -35,6 +40,7 @@ def load_frozen_split(path, benchmark, domains, categories):
     """Select complete cells from a published split, keeping their original labels."""
     split = json.loads(Path(path).read_text(encoding='utf-8'))
     cells = {(domain, category) for domain in domains for category in categories}
+    # 从已发布题号选择领域/题型，保持原有 dev/test 标签；缺题和未知题都报错。
     published = {key for key in partition_map(split) if key[:2] in cells}
     expected = {(domain, category, q['id']) for domain, category in cells
                 for q in load_questions(question_file(benchmark, domain, category), domain, category)}
@@ -50,6 +56,7 @@ def shard_split(split, index, count):
     if count < 1 or not 0 <= index < count:
         raise ValueError('Invalid shard index/count')
     keys = sorted(partition_map(split))
+    # 对同一有序列表按步长切片，各 shard 互斥且并集完整，适合多卡并行。
     selected = set(keys[index::count])
     return {**split, **{p: [r for r in split[p] if row_key(r) in selected] for p in ('dev', 'test')}}
 
@@ -59,6 +66,8 @@ def implementation_signature(root, commit):
     def content(path):
         return subprocess.check_output(['git', '-C', str(root), 'show', f'{commit}:{path}'])
 
+    # 历史实验使用 src/sgmem，重组后使用 src/groupmem。
+    # 从实验记录的 Git 提交读取实际源文件，支持追查旧布局下的报告结果。
     files = subprocess.check_output(
         ['git', '-C', str(root), 'ls-tree', '-r', '--name-only', commit, '--', 'src/sgmem', 'src/groupmem'],
         text=True).splitlines()
@@ -67,6 +76,8 @@ def implementation_signature(root, commit):
         selected += [path for path in ('src/sgmem/query_metadata.py', 'src/sgmem/structured.py') if path in files]
     else:
         selected = [path for path in files if path.endswith('.py')]
+    # 核心文件使用内容哈希，生成端额外比较 DirectClient 与加载设置的 AST。
+    # 核心注释变化也会改变内容哈希，因此此签名比“可执行语义相同”更严格。
     signature = {path: hashlib.sha256(content(path)).hexdigest() for path in selected}
     tree = ast.parse(content('scripts/run_local_baselines.py'))
     nodes = [node for node in ast.walk(tree)
@@ -100,6 +111,7 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
         raise ValueError('Empty reference split')
     records = {method: {} for method in methods}
     provenance, resource_runs = [], {}
+    # 第一份分片给出协议参照，后续逐份核对模型、输入、生成设置和源码。
     reference_protocol = reference_runtime = reference_implementation = None
     for raw_part in parts:
         part = Path(raw_part).resolve()
@@ -117,6 +129,7 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
         run = json.loads((part.parent / 'run-config.json').read_text(encoding='utf-8'))
         runtime = {k: run[k] for k in ('packages', 'model_files', 'enable_thinking', 'temperature',
                                       'top_p', 'top_k', 'answer_max_tokens', 'judge_max_tokens', 'seed_per_call')}
+        # 未提交修改无法只凭 commit 恢复，因此完整结果合并要求源码工作区干净。
         if manifest['project_git']['status'] or manifest['benchmark_git']['status']:
             raise ValueError('Cannot merge uncommitted source')
         signature = implementation_signature(project_root, manifest['project_git']['commit'])
@@ -130,6 +143,8 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
         part_records = [json.loads(line) for line in (part / 'predictions.jsonl').read_text(encoding='utf-8').splitlines()]
         if len(part_records) != manifest['expected_questions'] or len(part_records) != len(subset):
             raise ValueError('Shard record count disagrees with manifest or split')
+        # 一道题既不能在分片内部重复，也不能在同一方法的不同分片间重复。
+        # 题目数相同仍可能缺一题、多一题，所以后面还比较完整 ID 集合。
         seen = set()
         for record in part_records:
             key = row_key(record)
@@ -147,9 +162,11 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
                            'method': method, 'questions': len(part_records),
                            'sha256': {name: hashlib.sha256((part / name).read_bytes()).hexdigest()
                                       for name in ('manifest.json', 'predictions.jsonl', 'metrics.json')}})
+        # 同一 run 目录可包含多个方法；按父目录去重，避免将整次占卡重复计费。
         resource_runs[str(part.parent)] = {'gpu_hours': run.get('gpu_hours'),
                                          'wall_seconds': run.get('wall_seconds'),
                                          'gpu': run.get('CUDA_VISIBLE_DEVICES')}
+    # 所有分片合并后，每种方法必须覆盖同一完整预期集合，才计算可比较的结果。
     if any(set(rows) != set(expected) for rows in records.values()):
         raise ValueError('Requested methods do not cover the entire frozen selection')
     output.mkdir(parents=True)
@@ -166,6 +183,7 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
         summary[method] = metrics
     write_json(output / 'split.json', split)
     write_json(output / 'benchmark-summary.json', summary)
+    # 任一 run 缺少计时就将汇总成本留空，避免把未知用量当成零。
     costs = [r['gpu_hours'] for r in resource_runs.values()]
     write_json(output / 'aggregation.json', {
         'complete': True, 'parts': provenance, 'implementation': reference_implementation,

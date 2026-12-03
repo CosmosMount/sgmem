@@ -1,3 +1,4 @@
+# Part 3 结构化方法冻结。用固定 179 道 dev 题选一个方法并记录相应 test 对照。
 """Freeze one Part 3 method using only the fixed development evidence."""
 
 import argparse
@@ -19,6 +20,7 @@ def bm25_dev_rows(path):
         return [row for row in map(json.loads, handle) if row["partition"] == "dev" and row["method"] == "bm25"]
 
 
+# 以归档 BM25 排序为底，将回复探针记录的差异覆盖到对应问题，恢复完整的逐题前十。
 def reply_rankings(path, method, baseline, freeze):
     probe = read(path)
     check(probe["benchmark_commit"] == freeze["benchmark_commit"] and probe["split_sha256"] == freeze["split_sha256"]
@@ -47,6 +49,7 @@ def select(comparison_path, probe_path, plan_path, evidence):
           and plan["top_k"] == reference["protocol"]["top_k"] == 10
           and all(plan[k] == reference["protocol"]["model_provenance"][k] for k in ("qa_revision", "embedding_revision"))
           and isinstance(plan["selection"], str) and plan["selection"].strip(), "Selection plan disagrees with the fixed protocol")
+    # 冻结记录绑定基准、题目划分、选择计划、dev 比较和探针的哈希，以及可追溯的源码提交。
     freeze = {"source_commit": source, "benchmark_commit": reference["benchmark_commit"],
               "split_sha256": digest(split_path), "dev_comparison_sha256": digest(comparison_path),
               "selection_plan_sha256": digest(plan_path), "selection_rule": plan["selection"],
@@ -70,6 +73,8 @@ def select(comparison_path, probe_path, plan_path, evidence):
             check(key(row) in dev, "Failure annotation references a question outside dev")
             targets.setdefault(key(row), set()).update(row["target_message_ids"])
 
+    # 用 dev 正确题数优先，若并列再比有证据的修复数、实测 QA GPU 时长和固定顺序。
+    # 有证据的修复要求 F1–F6 的有目标 BM25 失败题答对，且复核者标出的目标进入前十。
     candidates = [m for m in plan["methods"] if m != "hybrid"] + list(REPLY_REPORTS)
     table = {}
     for method in candidates:
@@ -93,6 +98,7 @@ def select(comparison_path, probe_path, plan_path, evidence):
         item = table[method]
         return -item["correct"], -item["grounded_repairs"], item["gpu_hours"]
 
+    # 选中 hybrid-meta 时配 hybrid 做元数据消融，其余候选配 BM25。锁定后才进入 test。
     selected = min(candidates, key=order)
     control = "hybrid" if selected == "hybrid-meta" else "bm25"
     result = table[selected]
@@ -107,6 +113,8 @@ def select(comparison_path, probe_path, plan_path, evidence):
     return freeze
 
 
+# --comparison、--probe、--plan 提供 dev 结果及规则，--evidence 给出固定基线。
+# --output 以新文件方式保存冻结 JSON，保留 UTC 时间和完整的排序依据。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("comparison", "probe", "plan", "output"):

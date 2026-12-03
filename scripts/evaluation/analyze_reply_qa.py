@@ -1,3 +1,6 @@
+# Part 3 dev QA 对照审计。把回复/结构化运行的检索、调用、判决连回 Part 1 固定对照。
+# 历史复核边界：本脚本下方固定读取 src/groupmem 路径，不能直接审计 src/sgmem 布局的旧提交。
+# 旧原始运行应使用其原始审计版本；当前归档计数可用 verify_part12_evidence.py 离线核验。
 """Compare a full retrieval dev run to archived controls and its matching retrieval probe."""
 
 import argparse
@@ -26,6 +29,7 @@ def check(ok, message):
         raise ValueError(message)
 
 
+# 按题目、阶段及最终成功尝试绑定调用，确保每题回答和判分齐全。早先尝试另计资源。
 def audit_calls(path, method, dev, *, allow_other_partitions=False, attempts=None):
     """Match each saved prediction to its successful attempt, retaining the full audit on disk."""
     calls = {}
@@ -48,6 +52,7 @@ def audit_calls(path, method, dev, *, allow_other_partitions=False, attempts=Non
     return calls
 
 
+# 同一题上仅实验方法答对算 gain，仅对照答对算 loss。净增为两者之差，各子集独立计数。
 def paired(rows, method, control):
     gains = sum(r[method] and not r[control] for r in rows)
     losses = sum(r[control] and not r[method] for r in rows)
@@ -60,6 +65,7 @@ def paired_by_context(rows, method, control, field):
             "unchanged": paired([r for r in rows if not r[field]], method, control)}
 
 
+# 以历史 Git 提交的 runner AST 核对唯一允许的调度差异，即题干与公开提问者分开传参。
 def check_query_dispatch(root, commit, baseline_commit):
     """Only the reviewed separation of question text and asker may differ in the runner."""
     def source(revision):
@@ -80,6 +86,7 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
     if structured and probe_file is None:
         raise ValueError("Structured comparisons require the exact clean-commit retrieval probe")
     probe = read(probe_file or evidence.parent / ("ordered-reply-dev.json" if ordered else "bounded-reply-dev.json"))
+    # 先锁定 dev 覆盖、数据与 prompt 文件、模型解码协议和干净源码，再对齐逐题结果。
     manifest, runtime = read(folder / "manifest.json"), read(run / "run-config.json")
     cfg = manifest["config"]
     dev = {k for k, p in partition_map(read(evidence / "split.json")).items() if p == "dev"}
@@ -119,6 +126,7 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
     check(all(signature[k] == v for k, v in baseline_signature.items() if k not in excluded),
           "Data, QA, runner or generation code differs")
 
+    # 按题目键匹配两条归档基线和本方法，使用保存的官方判分文本复算准确率。
     baseline = [r for r in read_rows(evidence / "outcomes.jsonl") if r["partition"] == "dev"]
     records = {m: [r for r in baseline if r["method"] == m] for m in ("bm25", "dense")}
     records[method] = read_rows(folder / "predictions.jsonl")
@@ -150,6 +158,8 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
               "E5 revision differs from retrieval probe")
         reply_changes = {key(r): r["final_ids"] for r in probe["changed_from_reply"] if r["method"] == method}
         changes.update(reply_changes)
+    # 检索 ID 顺序须与探针逐题一致。核对回答提示哈希是否随上下文变化、判分提示哈希是否随回答变化。
+    # 这里核对保存日志之间的一致性。从原文重新构造提示或调用模型须另走对应流程。
     questions = []
     for qid in sorted(dev):
         a, b = indexed[method][qid], indexed["bm25"][qid]
@@ -170,6 +180,7 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
                           "changed_context": changed, "same_answer_as_bm25": same_answer,
                           "answer": a["answer"], "judge_answer": a["judge_answer"], "answer_prompt_sha256": prompt})
 
+    # 报告记录原始文件哈希、调用数、时长、token 及配对结果，保留逐题上下文变化和回答。
     costs = {k: runtime[k] for k in ("gpu_name", "wall_seconds", "gpu_hours", "peak_allocated_gpu_bytes")}
     costs["index_seconds_by_domain"] = manifest["index_seconds_by_domain"]
     for stage in ("answer", "judge"):
@@ -197,6 +208,7 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
             "seconds": sum(r["seconds"] for r in retries),
             **{k: sum(r["usage"][k] for r in retries) for k in ("prompt_tokens", "completion_tokens")},
         }
+    # 次序改进还要和有界回复对照配对，核实只有探针记录的变动改变回答提示。
     if ordered:
         reference_path = evidence.parent / "bounded-reply-qa-dev.json"
         previous = read(reference_path)
@@ -217,6 +229,8 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
     return report
 
 
+# --run 和 --method 定位 dev 运行。--bm25-audit 提供基线调用，结构化方法需 --probe。
+# --evidence 指向 Part 1/2 证据目录，JSON 输出到终端。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, required=True)

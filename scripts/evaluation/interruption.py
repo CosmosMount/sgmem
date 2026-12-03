@@ -1,3 +1,4 @@
+# Part 3 中断续跑证据核验。给冻结 test 审计提供最初失败阶段与保留日志的身份。
 """Verify preserved prefixes of interrupted experimental runs."""
 import hashlib
 import json
@@ -10,6 +11,8 @@ def read_rows(path):
         return [json.loads(line) for line in handle]
 
 
+# 用快照和预算账本核对退出状态。按记录长度校验旧尝试与调用日志前缀的 SHA256。
+# 续跑可以追加数据，旧前缀及紧接其后的已记录错误仍可审计。
 def verify(run):
     receipt = read(run / "interruption.json")
     check(digest(run / "interrupted-run-config.json") == receipt["runtime_sha256"], "Interrupted runtime snapshot changed")

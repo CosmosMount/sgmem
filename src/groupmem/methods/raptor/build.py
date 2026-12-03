@@ -1,4 +1,5 @@
 """Build and audit a full RAPTOR tree for one public GroupMemBench domain."""
+# Part 3 RAPTOR 建库入口。生成分层节点与向量，并记录摘要调用和模型、语料、上游版本。
 
 import argparse
 from collections import Counter
@@ -41,6 +42,8 @@ def _git(upstream, *args):
 
 def verify_upstream(upstream):
     """Compare the importable sources to the exact patched pinned tree."""
+    # 在临时目录由固定提交和仓库补丁重建预期源码，再核对实际导入目录的文件清单及内容。
+    # 此处只比对上游工作区，允许不同的 CRLF/LF 换行。
     if _git(upstream, "rev-parse", "HEAD").decode().strip() != raptor.UPSTREAM_COMMIT:
         raise ValueError(f"Use RAPTOR checkout {raptor.UPSTREAM_COMMIT}")
     names = _git(upstream, "ls-tree", "-r", "--name-only", "HEAD", "--", "raptor").decode().splitlines()
@@ -106,6 +109,7 @@ def build(args):
     manifest_path = output.with_suffix(".manifest.json")
     receipts_path = output.with_suffix(".summary-calls.jsonl")
     output.parent.mkdir(parents=True, exist_ok=True)
+    # 每个输出路径只允许一个构建进程。树缓存、清单与摘要收据成组保留，失败后另选输出。
     with FileLock(str(output) + ".lock", timeout=0):
         for path in (output, manifest_path, receipts_path):
             if os.path.lexists(path):
@@ -141,11 +145,13 @@ def build(args):
             from sentence_transformers import SentenceTransformer
             from transformers import AutoTokenizer
 
+            # 文件校验通过后检查实际导入路径，防止 Python 使用环境中已安装的另一份 RAPTOR。
             if Path(official.__file__).resolve() != upstream / "raptor" / "__init__.py":
                 raise ValueError("Python imported RAPTOR outside the verified source checkout")
             tokenizer = AutoTokenizer.from_pretrained(str(tokenizer_path), local_files_only=True, use_fast=True)
             encoder = SentenceTransformer(str(embedding), device="cpu", local_files_only=True)
             with receipts_path.open("x", encoding="utf-8", newline="\n") as receipts:
+                # 调用编号和收据写入用锁保护。每个摘要请求使用独立客户端，保存截断和失败原响应。
                 def summarize(context, max_tokens):
                     nonlocal calls, retries
                     call_start = perf_counter()
@@ -174,6 +180,7 @@ def build(args):
 
                 tree = raptor.build_raptor(messages, encoder, tokenizer, summarize,
                                            config=config, provenance=provenance)
+            # 用检索入口的约束核对树和叶子来源。该实验要求构建产物包含上层摘要。
             raptor.RaptorRetriever(messages, tree, encoder, tokenizer)
             layers = Counter(node.layer for node in tree.nodes)
             if not any(layer > 0 for layer in layers):

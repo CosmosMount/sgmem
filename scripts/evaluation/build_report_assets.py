@@ -1,3 +1,4 @@
+# Part 1–3 报告图表导出。以已保存证据生成 PDF 图和 LaTeX 行，无推理过程。
 """Build report figures and table rows from saved evidence; no model calls."""
 
 import argparse
@@ -25,6 +26,7 @@ def build(output):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    # 从基线的 test 分块及冻结比较中取同一 536 题分母。结构化方法正确数逐题复核。
     baseline = read("part12-full-20261105/metrics.json")
     final = read("structured-test-comparison.json")
     dev = read("structured-qa-dev.json")
@@ -40,6 +42,7 @@ def build(output):
     for method in METHODS[2:]:
         if sum(r[method] for r in pairs) != metrics[method]["overall"]["correct"]:
             raise ValueError(f"Saved metrics disagree with paired outcomes: {method}")
+    # 失败图使用 24 道 dev 题的 38 条判错记录，每条只统计一个主标签，F9 同图单列。
     primary = Counter(r["primary_failure_type"] for r in [
         json.loads(line) for line in (EVIDENCE / "part12-full-20261105/failure-annotations.jsonl").read_text(encoding="utf-8").splitlines()
     ])
@@ -74,6 +77,7 @@ def build(output):
     fig.savefig(output / "failure-taxonomy.pdf", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
+    # 结构化 dev 变体用 179 题准确率和各自正式 QA 的 GPU 时长绘图。
     variants = ["bm25-fields", "bm25-scope", "bm25-person", "bm25-time", "hybrid", "hybrid-meta", "bm25-scope-reply", "bm25-focus"]
     labels = ["Fields", "Scope", "Person", "Time", "Hybrid", "Hybrid-meta", "Scope+reply", "Focus"]
     offsets = [(5, -12), (5, -13), (-32, 7), (-26, 8), (5, 6), (5, 7), (-68, -11), (-29, 7)]
@@ -97,6 +101,7 @@ def build(output):
     dev_rows = [[label, str(dev["metrics"][m]["overall"]["correct"]),
                  f"{100 * dev['metrics'][m]['overall']['accuracy']:.2f}",
                  f"{dev['runs'][m]['cost']['gpu_hours']:.3f}"] for m, label in zip(variants, labels)]
+    # 资源表合并正式运行、预算账本及零散试运行收据，末行只代表有记录的小计。
     round_hours = sum(json.loads(line)["wall_seconds"] / 3600
                       for name in ("structured-budget.jsonl", "structured-continuation-budget.jsonl")
                       for line in (EVIDENCE / name).read_text(encoding="utf-8").splitlines())
@@ -114,6 +119,7 @@ def build(output):
                       "failure_records": sum(primary.values()), "output": str(output)}, indent=2))
 
 
+# --output 指定 PDF 图目录，results.tex 写入该目录的上一级。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "docs/evidence/report/figures")

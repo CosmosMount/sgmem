@@ -1,5 +1,10 @@
 """Command-line entry points for baseline experiments and human failure analysis."""
 
+# 课程入口索引
+# Part 1 / Part 3 用 split 和 run，Part 2 用 annotate 和 analyze。
+# python -m groupmem 经 __main__.py 调到 main；各算法由 methods 模块选择。
+# 此处 run 连接 HTTP 模型服务，本地直接加载 Qwen 的入口在 scripts/run_local_baselines.py。
+
 from __future__ import annotations
 
 import argparse
@@ -23,6 +28,7 @@ def _jsonl(paths: list[str]) -> list[dict]:
 def _write_json(path: str, data: object, jsonl: bool = False) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    # 独占创建让旧划分、旧标注和分析结果被保留，重复输出路径会明确报错。
     with target.open("x", encoding="utf-8") as handle:
         if jsonl:
             for row in data:
@@ -51,6 +57,8 @@ def main() -> None:
     experiment.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     experiment.add_argument("--answer-model", required=True)
     experiment.add_argument("--judge-model", help="Defaults to the answer model")
+    # 这是通用 CLI 的默认值。复现课程报告时需显式指定记录中的 E5-small-v2
+    # 及其 revision；模型名称和权重变化会影响检索结果。
     experiment.add_argument("--embedding-model", default="intfloat/e5-base-v2")
     experiment.add_argument("--embedding-revision")
     experiment.add_argument("--device", default=None, help="Sentence Transformers device, e.g. cpu or cuda")
@@ -63,6 +71,8 @@ def main() -> None:
     experiment.add_argument("--resume", action="store_true", help="Resume matching code/config/input; retry failed calls")
     experiment.add_argument("--output", required=True, help="New output directory; existing paths are not overwritten")
 
+    # Part 2 先生成未填写的标注模板，再依据原始消息填写 taxonomy 与证据。
+    # analyze 读取已完成标注，因此该命令的输出不能替代对失败原因的检查。
     template = sub.add_parser("annotate", help="Create a JSONL template for manually examining judged errors")
     template.add_argument("--records", nargs="+", required=True, help="One or more predictions.jsonl files")
     template.add_argument("--output", required=True)
@@ -78,6 +88,7 @@ def main() -> None:
         published = root / PUBLISHED_SPLIT
         if (benchmark == root / "external/GroupMemBench" and published.is_file()
                 and args.seed == 42 and args.dev_fraction == .25):
+            # 使用公布的题目身份再选领域，保证领域子集沿用原 dev/test 归属。
             selection = load_frozen_split(published, benchmark, args.domains, CATEGORIES)
             source = "published question IDs"
         else:
@@ -86,6 +97,7 @@ def main() -> None:
         _write_json(args.output, selection)
         print(f"Wrote split ({source}): {args.output}")
     elif args.command == "run":
+        # partition 决定读 dev/test/all；split 则提供对应题号，两者要同时给出。
         if bool(args.split) != bool(args.partition):
             parser.error("--split and --partition must be provided together")
         output = run(args)

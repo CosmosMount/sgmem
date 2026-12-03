@@ -1,5 +1,9 @@
 """Run content-only retrieval baselines with the GroupMemBench QA protocol."""
 
+# Part 1 / Part 3 共用执行主干。支持基线、结构化检索和离线记忆排名三种来源。
+# 阅读顺序为固定题目 -> 核对配置/输入 -> 检索 -> QA/judge -> 落盘 -> 汇总。
+# Part 2 使用这里保存的原消息、模型输出和错误记录分析失败。
+
 from __future__ import annotations
 
 import hashlib
@@ -26,6 +30,8 @@ def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: flo
     """Deterministic question-level stratification; does not claim dialogue independence."""
     if not 0 < dev_fraction < 1:
         raise ValueError("dev fraction must be between 0 and 1")
+    # 按领域×题型分层抽题，使每个单元都同时有 dev 与 test。
+    # 两部分共享历史对话；这是题目级留出，不能解释为独立对话间泛化。
     rng = random.Random(seed)
     splits: dict[str, list[dict]] = {"dev": [], "test": []}
     for domain in domains:
@@ -33,6 +39,8 @@ def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: flo
             questions = load_questions(question_file(benchmark, domain, category), domain, category)
             if len(questions) < 2:
                 raise ValueError(f"Need at least two questions for {domain}/{category}")
+            # 先排序再用固定随机种子抽样，排除输入文件行序变化的影响。
+            # 正式比较读取已发布 split，此函数用于创建新的自定义划分。
             ids = sorted(question["id"] for question in questions)
             rng.shuffle(ids)
             ndev = max(1, min(len(ids) - 1, round(len(ids) * dev_fraction)))
@@ -42,6 +50,7 @@ def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: flo
 
 
 def split_keys(path: Path, partition: str) -> set[tuple[str, str, str]]:
+    # 显式检查重复和 dev/test 交集，后续用完整题目身份选题。
     data = json.loads(path.read_text(encoding="utf-8"))
     sets = {}
     for name in ("dev", "test"):
@@ -56,6 +65,7 @@ def split_keys(path: Path, partition: str) -> set[tuple[str, str, str]]:
 
 
 def _git_info(path: Path) -> dict:
+    # 同时记录 commit 和工作区状态；只有 commit 不能说明运行时是否有未提交改动。
     def git(*args: str) -> str | None:
         try:
             return subprocess.check_output(["git", "-C", str(path), *args], text=True,
@@ -67,6 +77,7 @@ def _git_info(path: Path) -> dict:
 
 def write_json(path: Path, value: object) -> None:
     """Replace a small snapshot atomically; the JSONL attempt log is append-only."""
+    # 先写临时文件再替换，使读取方看到完整旧快照或完整新快照。
     temporary = path.with_suffix(path.suffix + '.tmp')
     temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     temporary.replace(path)
@@ -84,6 +95,8 @@ def _checkpoint(path: Path) -> list[dict]:
         try:
             records.append(json.loads(line))
         except (json.JSONDecodeError, UnicodeDecodeError):
+            # 仅容许最后一条未写完的 JSON；中间坏行或已结束的坏行意味着损坏，
+            # 直接报错。丢弃的尾字节另存，可追查中断发生在哪里。
             if i != len(lines) - 1 or line.endswith(b'\n'):
                 raise ValueError(f'Corrupt checkpoint at line {i + 1}: {path}')
             tail = path.with_name(f'interrupted-tail-{time.time_ns()}.bin')
@@ -100,6 +113,8 @@ def _checkpoint(path: Path) -> list[dict]:
 
 
 def run(args, client_factory=None) -> Path:
+    # 1. 先确定完整预期题目集合，所有完成状态与分母都以 expected 为准。
+    # client_factory 让 HTTP 客户端和本地 Transformers 共用这一评测流程。
     benchmark = Path(args.benchmark).resolve()
     output = Path(args.output).resolve()
     resume = getattr(args, 'resume', False)
@@ -137,6 +152,7 @@ def run(args, client_factory=None) -> Path:
     if args.split:
         for partition in ('dev', 'test'):
             partition_by_id.update({key: partition for key in split_keys(Path(args.split), partition)})
+    # 2. 固定上游提示并记录内容哈希。路径相同但内容有变也应拒绝混入旧运行。
     agent_path = benchmark / 'prompts/hipporag_agent_system.txt'
     judge_path = benchmark / 'prompts/hipporag_judge_system.txt'
     agent_system = agent_path.read_text(encoding='utf-8').strip()
@@ -159,6 +175,8 @@ def run(args, client_factory=None) -> Path:
     }
     replay = None
     context = None
+    # Part 3 的记忆管线先建库/检索，再把可核对来源的排名送入同一 QA。
+    # 这里的 retrieval_seconds 只计排名查表，上游建库和检索耗时需要另查记录。
     if getattr(args, 'precomputed', None):
         from groupmem.memory.precomputed import context_protocol, load_rankings
 
@@ -168,6 +186,8 @@ def run(args, client_factory=None) -> Path:
 
             if client_factory is None or args.base_url != 'in-process':
                 raise ValueError('Native context requires the in-process QA client')
+            # 原生上下文以 token 数限制，需用实际 QA tokenizer 算预算，
+            # 因此 manifest 显式记录独立协议，top_k 置空。
             config['top_k'] = None
             manifest['context_protocol'] = context
         replay, provenance, context_sources = load_rankings(args.precomputed, args.method, benchmark, expected, args.top_k)
@@ -175,6 +195,8 @@ def run(args, client_factory=None) -> Path:
         manifest['retrieval_timing'] = 'Precomputed ranking lookup, excluding upstream retrieval'
     index_times = {}
     records_by_id = {}
+    # 3. 续跑先检查代码、配置、提示、语料和划分身份，再读取逐题尝试。
+    # 注释也会影响源码/commit 指纹，旧实验应在记录的原提交下恢复。
     if resume:
         previous = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))
         if any(previous.get(key) != value for key, value in manifest.items()):
@@ -187,6 +209,7 @@ def run(args, client_factory=None) -> Path:
             prior = records_by_id.get(qid)
             if prior and prior['status'] == 'ok':
                 raise ValueError('Checkpoint repeats a completed question')
+            # 保留最后一次失败尝试供重试；成功的题目只能出现一次。
             records_by_id[qid] = record
         manifest = previous
     else:
@@ -204,10 +227,13 @@ def run(args, client_factory=None) -> Path:
             raise ValueError('Native context requires the in-process answer client tokenizer')
         with (output / 'attempts.jsonl').open('a' if resume else 'x', encoding='utf-8') as handle:
             for domain in args.domains:
+                # 成功题在续跑时跳过；失败题会整题重新回答并判分。
                 pending = {qid for qid in expected if qid[0] == domain
                            and records_by_id.get(qid, {}).get('status') != 'ok'}
                 if not pending:
                     continue
+                # 每个领域建一次在线索引，供该领域各题复用。
+                # GroupMemBench 当前使用该领域全部公开历史，未另做逐题时间截断。
                 if replay is None:
                     message_path = benchmark / "data/final" / domain / f"synthetic_domain_channels_rolevariants_{domain}.json"
                     messages = load_messages(message_path)
@@ -234,6 +260,8 @@ def run(args, client_factory=None) -> Path:
                         try:
                             asker = q.get("asking_user_id") or ""
                             retrieval_started = time.perf_counter()
+                            # 4. 检索器仅接收问题文本、公开提问者和 K。
+                            # 记录中保存 reference_answer 便于评估，但它未作为检索参数。
                             if replay is None:
                                 retrieved = retriever.retrieve(q["question"], args.top_k, asking_user_id=asker)
                             else:
@@ -258,6 +286,8 @@ def run(args, client_factory=None) -> Path:
                                 if not isinstance(usage, dict) or usage.get('prompt_tokens') != trace['prompt_tokens']:
                                     raise ValueError('Rendered context token count differs from actual answer prompt usage')
                             record["status"] = "ok"
+                        # 失败也先落盘。judge 失败额外保存已产生的回答，便于诊断
+                        # “召回不足、回答错误、服务故障”分别发生在哪一层。
                         except JudgeFailure as exc:
                             record.update(exc.partial)
                             record["prediction"] = exc.partial["answer"]
@@ -266,6 +296,8 @@ def run(args, client_factory=None) -> Path:
                         except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
                             record["status"] = "error"
                             record["error"] = str(exc)
+                        # 5. 每题写入追加日志并刷盘；progress 是可覆盖的进度快照。
+                        # attempts 包含失败重试史，最终 predictions 每道题只取最新记录。
                         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                         handle.flush()
                         os.fsync(handle.fileno())
@@ -282,6 +314,8 @@ def run(args, client_factory=None) -> Path:
                 if replay is None:
                     del retriever
     finally:
+        # 6. 正常结束与异常结束都保存已有结果；完成条件同时检查覆盖率与 status。
+        # 有 metrics 文件不等于任务完成，还需检查 complete 和 expected_questions。
         records = [records_by_id[qid] for qid in expected if qid in records_by_id]
         manifest['status'] = 'complete' if len(records) == len(expected) and all(r['status'] == 'ok' for r in records) else 'incomplete'
         manifest['index_seconds_by_domain'] = index_times

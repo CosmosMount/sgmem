@@ -1,4 +1,5 @@
 """Run the pinned HippoRAG 2 retriever over one GroupMemBench domain."""
+# Part 3 HippoRAG 2。复用固定上游的图构建与 PPR，项目校验 OpenIE、识别输出和原消息回溯。
 
 import argparse
 import difflib
@@ -52,6 +53,7 @@ def _digest(path):
 
 
 def _verify_upstream(module):
+    # 优先核对已安装包的 VCS 来源，否则核对导入路径所在检出的提交与跟踪源码状态。
     # Support an installed VCS checkout or an unmodified source checkout on PYTHONPATH.
     try:
         distribution = metadata.distribution("hipporag")
@@ -78,6 +80,7 @@ def _verify_upstream(module):
 
 def _parse_filter(response):
     """Validate the official filter output field before candidate matching."""
+    # 兼容上游的字段分隔行和字面量格式。结构合法的空 fact 列表与解析失败有不同的检索含义。
     sections = {}
     current = None
     for line in response.splitlines():
@@ -107,6 +110,7 @@ def _parse_filter(response):
 
 
 def _openie_profile():
+    # NER 和关系抽取使用独立 schema 与数量上限。固定提示限制模型只从当前消息抽取。
     profile = {}
     for stage, field in (("ner", "named_entities"), ("triple_extraction", "triples")):
         limit = 64 if stage == "ner" else 32
@@ -153,6 +157,7 @@ def _validate_openie_json(stage, response):
             isinstance(triple, list) and len(triple) == 3
             and all(isinstance(item, str) for item in triple) for triple in values):
         raise ValueError("expected triples as a list of three-string arrays")
+    # 三字段类型必须合规。某字段仅有空白时筛掉该条，另存原始响应和数量用于抽查。
     usable = [triple for triple in values if all(item.strip() for item in triple)]
     return usable, len(values) - len(usable)
 
@@ -164,6 +169,7 @@ def _entity_mentioned(entity, passage):
 
 
 def _guard_openie(engine):
+    # 上游 OpenIE 并发运行。首个坏结果保留阶段、chunk、原始响应和来源，后续工作共享该失败。
     failure = None
     failure_lock = Lock()
 
@@ -221,6 +227,7 @@ def _engine(settings, cache_dir, identity, rebuild):
     trace_lock = Lock()
 
     class SchemaOpenIE(OpenIE):
+        # 扩充上游消息模板与结构化输出限制，抽取后将原始响应和缓存/用量信息传给校验层。
         def _extract(self, stage, max_tokens, **template_values):
             response, usage = "", {}
             try:
@@ -244,6 +251,7 @@ def _engine(settings, cache_dir, identity, rebuild):
             return response, usage, []
 
         def ner(self, chunk_key, passage):
+            # 实体需在当前正文有大小写与标点归一化后的词段。未命中实体不进入下一阶段。
             response, usage, entities = self._extract("ner", self.ner_max_tokens, passage=passage)
             accepted = list(dict.fromkeys(entity for entity in entities if _entity_mentioned(entity, passage)))
             unmatched = list(dict.fromkeys(entity for entity in entities if not _entity_mentioned(entity, passage)))
@@ -269,6 +277,7 @@ def _engine(settings, cache_dir, identity, rebuild):
                                    triples=[list(triple) for triple in unique])
 
     class E5(BaseEmbeddingModel):
+        # 关系短语使用 query 前缀空间，文档块使用 passage 前缀。实际查询也加 query 前缀。
         query_instruction_mode = "shared"
         embedding_dim = 384
 
@@ -305,6 +314,8 @@ def _engine(settings, cache_dir, identity, rebuild):
             return response, usage, cache_hit
 
         def rerank(self, query, candidate_items, candidate_indices, len_after_rerank=None):
+            # 优先匹配归一化后的候选。上游兼容路径把无法精确匹配的输出映射到最近的候选，
+            # 相似度下限为 0，弱匹配也可能入选，因此保留原文、对应候选与相似度。
             self.trace = {"candidate_triples": candidate_items, "remapped_triples": []}
             try:
                 fact_input = json.dumps({"fact": [list(item) for item in candidate_items]})
@@ -338,6 +349,8 @@ def _engine(settings, cache_dir, identity, rebuild):
 
     class TracedHippoRAG(hipporag.HippoRAG):
         def rerank_facts(self, query, query_fact_scores):
+            # 有有效事实时走 PPR。合法空列表或图中无候选时可回到 Dense。
+            # 模型响应异常随原始轨迹抛出，避免与合法的 Dense 回退混淆。
             self.rerank_filter.trace = {}
             indices, triples, trace = super().rerank_facts(query, query_fact_scores)
             if "error" in trace:
@@ -349,6 +362,8 @@ def _engine(settings, cache_dir, identity, rebuild):
                                 "candidate_triples": before, "selected_triples": triples}
             return indices, triples, trace
 
+    # 图中关系、包含与同义边由上游构建。PPR 使用识别事实和 passage 信号。
+    # 内部事实候选上限 5 与最终返回的原消息 K 属于不同阶段。
     config = BaseConfig(
         save_dir=str(cache_dir), openie_mode="online", llm_name=settings["llm_name"],
         llm_base_url=settings["llm_base_url"], openie_max_workers=settings["workers"],
@@ -398,6 +413,7 @@ class HippoRAGMemory:
         self.domain = next(iter(domains))
         self.messages = {message_id: dict(message) for (_, message_id), message in sources.items()}
         self.source_order = {message_id: index for index, message_id in enumerate(self.messages)}
+        # 同正文可共享图 passage 和向量。保留全部原消息 ID 以便查回各自的说话者和群组。
         self.passages = {}
         for message_id, message in self.messages.items():
             body = _content(message)
@@ -417,6 +433,7 @@ class HippoRAGMemory:
         for message in self.messages.values():
             corpus.update((json.dumps(message, sort_keys=True, ensure_ascii=False) + "\n").encode())
         openie_profile = _openie_profile()
+        # 缓存身份绑定领域、原语料顺序、适配器字节、OpenIE 策略与本地模型。注释也影响文件指纹。
         self.identity = {
             "upstream_commit": UPSTREAM_COMMIT, "adapter_sha256": _digest(Path(__file__)),
             "openie_profile": openie_profile,
@@ -434,6 +451,7 @@ class HippoRAGMemory:
     def build(self, *, require_existing=False):
         from filelock import FileLock
 
+        # 评测导出仅重开完整缓存。构建可以在完全匹配的未完成目录重建，写入由文件锁保护。
         self.close()
         if not require_existing:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -459,6 +477,7 @@ class HippoRAGMemory:
                 if not complete:
                     engine.index([chunk(content=body, metadata={"domain": self.domain, "message_ids": list(ids)})
                                   for body, ids in self.passages.items()])
+                # 即使复用缓存，仍逐条核对图 passage 对应的领域与全部原消息 ID。
                 engine.prepare_retrieval_objects()
                 if len(engine.passage_node_keys) != len(self.passages):
                     raise ValueError("HippoRAG index passage count differs from the source corpus")
@@ -491,6 +510,7 @@ class HippoRAGMemory:
         if type(top_k) is not int or top_k < 1:
             raise ValueError("top_k must be a positive integer")
         search_query = f"{asking_user_id} {query}" if asking_user_id else query
+        # 让上游生成完整 passage 排名。达到原消息候选目标后仍消费同分边界，便于稳定打破平局。
         depth = len(self.passages)
         retrieve = self.engine.retrieve_dpr if self.dense_only else self.engine.retrieve
         result = retrieve([search_query], num_to_retrieve=depth)[0]
@@ -516,6 +536,7 @@ class HippoRAGMemory:
                 for message_id, score, rank in expanded[:top_k]]
         if len(hits) != min(top_k, len(self.messages)):
             raise ValueError("HippoRAG result did not supply enough original messages")
+        # 轨迹区分主动 DPR 消融、合法回退和图传播，逐题保留 passage 排名及候选事实。
         recognition = {"mode": "dense_control", "candidate_triples": [], "selected_triples": []} if self.dense_only else (
             self.engine.recognition)
         return hits, {"query": search_query, "passages": trace_rows, "passages_scored": depth,
@@ -536,6 +557,7 @@ def _read_rows(path):
 
 
 def main():
+    # 该模块 CLI 可单独输出诊断命中。供统一 QA 读取的正式排名由 retrieve_memories.py 导出。
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--messages", type=Path, required=True)
     parser.add_argument("--index", type=Path, required=True)

@@ -1,3 +1,4 @@
+# Part 2 到 Part 3 的元数据检索试探。固定 dev 上重算 BM25 和两种范围规则，输出检索诊断。
 """Replay two metadata rules on the frozen BM25 development set, without QA."""
 
 import argparse
@@ -14,6 +15,8 @@ from groupmem.shards import partition_map
 K = 10
 
 
+# rank_boost 在原 BM25 前 20 名内提升匹配群组或细节的候选。
+# scope_fusion 将全局前十与群组内有词法命中的前十做倒数排名融合，保留最终十条。
 def candidate_orders(hits, hints):
     """Indices into the content ranking. Each rule returns both its pool and its final K."""
     global_top = list(range(min(K, len(hits))))
@@ -57,6 +60,7 @@ def probe(evidence, benchmark):
                 if row['partition'] == 'dev' and row['method'] == 'bm25'}
     if set(baseline) != dev:
         raise ValueError('Saved BM25 records do not cover the frozen development questions')
+    # 先核对重算的 BM25 前十 ID 顺序和分数，再记录各规则的候选池及最终排序。
     results = {}
     unique = 0
     for domain in sorted({k[0] for k in dev}):
@@ -85,6 +89,7 @@ def probe(evidence, benchmark):
     # Attach reviewed targets only after all retrievals have finished.
     targets = {key(row): set(row['target_message_ids']) for row in read_rows(evidence / 'failure-annotations.jsonl')
                if row['partition'] == 'dev' and row['method'] == 'bm25' and row['target_message_ids']}
+    # 顺序和集合变化覆盖全 dev，支持命中和相对 BM25 的得失仅覆盖有目标消息的 BM25 失败样本。
     stats = {name: Counter(order_changed=0, set_changed=0, support_in_pool=0, support_in_top10=0,
                            support_gained=0, support_lost=0) for name in ('rank_boost', 'scope_fusion')}
     support_rows = []
@@ -112,6 +117,7 @@ def probe(evidence, benchmark):
             'methods': stats, 'support_cases': support_rows}
 
 
+# --benchmark 提供固定语料，--evidence 提供划分、基线与标注，JSON 输出到终端。
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--benchmark', type=Path, default=ROOT / 'external/GroupMemBench')

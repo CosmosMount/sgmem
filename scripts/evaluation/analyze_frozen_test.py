@@ -1,3 +1,4 @@
+# Part 3 结构化冻结 test 审计。在固定的 536 道 test 题上核验冻结方法及其对照。
 """Audit and compare the two completed test runs named by a development-only freeze."""
 
 import argparse
@@ -44,6 +45,7 @@ def check_signature(commit, source, signature):
           f"Implementation differs from the freeze: {commit}")
 
 
+# 先复核完整 dev 矩阵及回复归档的哈希，逐题正确标记必须与汇总和固定对照一致。
 def audit_development(report, freeze, evidence, dev):
     methods = {"bm25", "dense", *REPLY_REPORTS, *STRUCTURED_METHODS}
     check(report["complete_matrix"] is True and set(report["runs"]) == set(STRUCTURED_METHODS)
@@ -81,6 +83,7 @@ def audit_development(report, freeze, evidence, dev):
           "Freeze disagrees with the development scores or omits the reason")
 
 
+# 检查每题尝试号连续，早先尝试明确记录失败，最后一次须等于已保存预测。
 def audit_attempts(path, indexed, method):
     attempts = {}
     for row in read_jsonl(path):
@@ -100,6 +103,7 @@ def audit_attempts(path, indexed, method):
     return attempts
 
 
+# 用题目、尝试号、回答或判分阶段匹配日志。核对 token 上限、截断、时间和重试提示哈希。
 def audit_generation(path, attempts, method, generation):
     calls = {}
     for call in read_jsonl(path):
@@ -131,6 +135,7 @@ def audit_generation(path, attempts, method, generation):
     return calls
 
 
+# 完整单方法 test 与原始尝试均须晚于冻结时间。源码签名、运行脚本和实际参数须符合归档协议。
 def audit_test(run, method, reference, freeze, frozen_at, signature, split, test):
     folder = run / method
     runtime, manifest = read(run / "run-config.json"), read(folder / "manifest.json")
@@ -150,6 +155,7 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
     check(runtime["script_sha256"] == sha256(launcher).hexdigest()
           and runtime["tracked_patch_sha256"] == sha256(b"").hexdigest(), f"Run launcher or tracked patch differs: {run}")
 
+    # 实际运行范围只保留 test，完整划分另存并绑定原 SHA256。固定模型、提示、种子与检索 K。
     scope = {**split, "dev": []}
     check(runtime["source_split_sha256"] == freeze["split_sha256"] and read(run / "full-split.json") == split
           and read(run / "split.json") == scope, f"Saved test split differs from the frozen scope: {run}")
@@ -165,6 +171,7 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
     check(manifest["input_sha256"] == {**protocol["inputs"], "split": digest(run / "split.json")},
           f"Benchmark inputs or split file changed: {run}")
     index_rows(manifest["question_ids"], test, f"{method} manifest")
+    # 逐题对齐检索原文及上下文格式、模型输出和最终判决，再用已保存判决复算指标。
     rows = read_jsonl(folder / "predictions.jsonl")
     indexed = index_rows(rows, test, f"{method} predictions")
     for qid, row in indexed.items():
@@ -199,6 +206,7 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
                                      **{k: sum(c["usage"][k] for c in by_stage) for k in USAGE}}
     cost["failed_attempts"] = sum(len(group) - 1 for group in attempts.values())
     cost["retry_calls"] = len(calls) - len(rows) * len(STAGES)
+    # 中断成本由已校验的预算收据补入。缺失的分阶段资源保留为空，已有数据另外记录。
     interrupted_files = ()
     check((run / "interruption.json").exists() == (run / "interrupted-run-config.json").exists(),
           f"Incomplete interruption evidence: {run}")
@@ -225,6 +233,7 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
                                     "cost": cost, "raw_sha256": {name: digest(run / name) for name in raw_files}}
 
 
+# 用 dev 计划与汇总哈希确认冻结依据，再审计两份完整 test 运行，避免用 test 结果反向选型。
 def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_plan, evidence):
     freeze = read(freeze_path)
     reference, split = read(evidence / "provenance.json"), read(evidence / "split.json")
@@ -257,6 +266,7 @@ def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_pl
         check(left_runtime["embedding_weight_sha256"] == right_runtime["embedding_weight_sha256"] == embedding["weight_sha256"]
               and left_runtime["arguments"]["embedding_revision"] == embedding["revision"], "Frozen hybrid E5 identity differs")
 
+    # 在同题、同提问者、同参考答案上复核两侧提示哈希。回答提示对应检索上下文，判分提示对应回答。
     questions = []
     for qid in sorted(test):
         a, b = left[qid], right[qid]
@@ -274,6 +284,8 @@ def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_pl
                           "changed_context": changed_context, "same_answer": same_answer,
                           "truncated": {method: {stage: row[stage + "_finish_reason"] == "length" for stage in STAGES}
                                         for method, row in ((selected, a), (control, b))}})
+    # 用 gain/loss 计算净增和准确率差，只对不一致对做双侧精确 McNemar。
+    # 题目可共享历史对话，p 值应按题目层面的配对统计解读。
     overall = paired(questions, selected, control)
     discordant = overall["gained"] + overall["lost"]
     tail = sum(math.comb(discordant, j) for j in range(min(overall["gained"], overall["lost"]) + 1))
@@ -297,6 +309,8 @@ def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_pl
     }
 
 
+# --selected-run/--control-run 提供原始运行，--freeze/--dev-comparison/--selection-plan 提供冻结链。
+# --evidence 指定已发布基线，JSON 输出逐题结果、分组配对、资源和原始文件 SHA256。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("selected-run", "control-run", "freeze", "dev-comparison", "selection-plan"):

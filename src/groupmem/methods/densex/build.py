@@ -1,4 +1,5 @@
 """Build a resumable, source-traceable proposition index."""
+# Part 3 Dense X 建库。逐消息落盘命题与审计信息，供 E5 读取和按父消息聚合。
 
 import argparse
 from contextlib import contextmanager
@@ -67,6 +68,8 @@ def _runtime_versions():
 
 
 def _http_service(args, model_path):
+    # HTTP 后端使用本地 vLLM。对照启动命令、模型路径、运行版本和非思考模板，
+    # 防止同名服务因启动参数不同而改变语料抽取和 token 计量。
     if (args.endpoint != propositions.QWEN_HTTP_ENDPOINT or not args.server_manifest or args.device != "cpu"
             or args.max_new_tokens != 512 or args.model_revision != propositions.QWEN_REVISION
             or (model_path.parent.name == "snapshots" and model_path.name != args.model_revision)):
@@ -121,6 +124,7 @@ def build(args):
         extractor, service = _http_service(args, model_path)
     elif getattr(args, "endpoint", None) is not None or getattr(args, "server_manifest", None) is not None:
         raise ValueError("--endpoint and --server-manifest apply only to qwen-http")
+    # 检查点绑定源数据、批大小、模型文件、代码字节和运行版本。代码注释也会影响字节校验。
     identity = {"schema": 1, "input_sha256": hashlib.sha256(source).hexdigest(),
                 "backend": args.backend, "device": args.device, "max_new_tokens": args.max_new_tokens,
                 "batch_size": args.batch_size,
@@ -136,6 +140,7 @@ def build(args):
     rows_path = output / "propositions.jsonl"
     if args.resume and not manifest_path.is_file():
         raise ValueError(f"No proposition manifest to resume: {manifest_path}")
+    # 锁覆盖校验与追加的整个区间，避免两个进程都从同一个前缀恢复并产生重复记录。
     with _output_lock(output / ".build.lock"):
         if args.resume:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -154,6 +159,7 @@ def build(args):
             manifest = {"identity": identity, "status": "incomplete", "source_count": len(sources)}
             write_json(manifest_path, manifest)
 
+        # 仅读取已完成的合法源前缀。共用检查点逻辑只可修复末尾半行，其他损坏会报错。
         records = propositions.index_records(sources, _checkpoint(rows_path), partial=True)
         source_rows = list(sources.items())
         if list(records) != [key for key, _ in source_rows[:len(records)]]:
@@ -167,6 +173,7 @@ def build(args):
             try:
                 if extractor is None:
                     extractor = propositions.LocalPropositionizer(model_path, args.backend, args.device, args.max_new_tokens)
+                # 从原批边界重放被打断的批次，保留原有批次划分，只追加此前没有持久化的消息。
                 first_batch = len(records) // args.batch_size * args.batch_size
                 with rows_path.open("a", encoding="utf-8", newline="\n") as handle:
                     for offset in range(first_batch, len(source_rows), args.batch_size):
@@ -187,6 +194,7 @@ def build(args):
                             record.update(batch_audit)
                             batch_audit = {}
                             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                            # 单条记录先持久化，才在当前进程中计为已完成。
                             handle.flush()
                             os.fsync(handle.fileno())
                             records[key] = record
@@ -195,6 +203,7 @@ def build(args):
                                wall_seconds=perf_counter() - started, records_after=len(records),
                                ended_at_utc=datetime.now(timezone.utc).isoformat())
                 write_json(manifest_path, manifest)
+        # 完成状态描述消息覆盖。timing_complete 另记各会话计时是否完整。
         manifest.update(status="complete", record_count=len(records),
                         fallback_count=sum(row["status"] == "fallback" for row in records.values()),
                         timing_complete=bool(manifest.get("sessions")) and all(
