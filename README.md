@@ -29,9 +29,18 @@ python scripts/evaluation/replay_cases.py --list
 
 ## 文档与代码
 
+- [Part 1/2/3 与中文 code interview 导读](docs/code-interview.md)：评分要求、代码阅读顺序、结果追溯与失败追问。
 - [系统框架与数据接口](docs/architecture.md)
 - [方法组成、公式与算法](docs/methods/README.md)
 - [实验结果](docs/results.md)
 - [来源与依赖](docs/references.md)
 
 核心代码位于 `src/groupmem/`，方法位于 `src/groupmem/methods/`；运行入口位于 `scripts/`，离线核验位于 `scripts/evaluation/`，结果证据位于 `docs/evidence/`。`external/` 包含固定提交的上游基准子模块。
+
+| 课程部分 | 主要代码 | 面试时要讲清楚 |
+|---|---|---|
+| Part 1：基线与统一评测 | `data.py`、`methods/bm25/`、`methods/dense/`、`runner.py`、`qa.py` | 从公开消息检索十条原文，统一回答、判分并保存逐题证据 |
+| Part 2：失败分析 | `analysis.py`、`scripts/evaluation/` 中的基线核验与诊断脚本 | 如何由失败记录回查原消息，区分结构错误、QA 错误与判分争议 |
+| Part 3：改进与消融 | `methods/reply/`、`methods/structured/`、四个记忆方法目录及 `memory/` | 改了检索的哪一步、怎样公平对照、dev 选型与冻结 test 得到什么结论 |
+
+文件内的中文注释标记这些职责和关键边界。`runner.py`、`qa.py` 等由多个 Part 共用；保留共用流程，便于沿同一题追溯整个项目。

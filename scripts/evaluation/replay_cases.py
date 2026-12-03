@@ -1,3 +1,4 @@
+# Part 3 冻结 test 案例回放。把已保存的回答、检索与判分渲染为离线 HTML。
 """Render saved frozen-test cases as an offline HTML demonstration. No inference."""
 
 import argparse
@@ -14,6 +15,8 @@ def recorded_text(value):
     return escape(value).replace("\r", "&#13;").replace("\n", "&#10;")
 
 
+# 同题并排展示 hybrid 与 hybrid-meta 的判决、前十 ID 和来源排名。
+# 参考答案与所选源消息用于事后解释，案例不作为准确率分母。
 def render_case(case):
     label = f"{case['domain']}/{case['question_id']}"
     cells = []
@@ -72,6 +75,7 @@ No GPU or network access is needed to view the replay.</footer></main></html>"""
     return len(cases)
 
 
+# --list 列出保存案例，--case 可按域/题 ID 选取，--output 指定 HTML。回放不会调用模型。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="List the six saved case IDs")

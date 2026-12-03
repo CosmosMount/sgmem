@@ -1,5 +1,9 @@
 """Combine complete methods or disjoint shards under one frozen split."""
 
+# Part 1 / Part 3 的多卡结果合并入口。parts 指向各方法目录，
+# split 提供完整预期题目；身份、配置、覆盖率检查在 groupmem.shards.merge_runs 中。
+# 输出包含逐方法预测、指标和 aggregation.json，可从报告反查分片与运行成本。
+
 import argparse
 from pathlib import Path
 import sys
