@@ -39,6 +39,8 @@ def _write_json(path: str, data: object, jsonl: bool = False) -> None:
 
 
 def main() -> None:
+    # __main__.py 调到这里；argparse 只解析选择，实际算法在各功能模块中。
+    # split -> shards/runner，run -> runner.run，annotate/analyze -> analysis，见下方四条分支。
     parser = argparse.ArgumentParser(prog="groupmem", description="GroupMemBench local baselines and failure analysis")
     sub = parser.add_subparsers(dest="command", required=True)
     split = sub.add_parser("split", help="Select from the published course split, or create a custom split")
@@ -106,10 +108,13 @@ def main() -> None:
         if metrics["overall"]["errors"]:
             raise SystemExit("Some model calls failed; accuracy is unavailable. See predictions.jsonl.")
     elif args.command == "annotate":
+        # _jsonl 产生记录迭代器，build_annotation_template 按判错记录建立空白复核表。
+        # 此步不会重新检索或调用 judge，输出需要成员结合原消息填写。
         rows = build_annotation_template(_jsonl(args.records))
         _write_json(args.output, rows, jsonl=True)
         print(f"Wrote {len(rows)} unlabelled failure examples: {args.output}")
     else:
+        # 最后一个合法子命令是 analyze：用相同题目/方法键将记录和标注关联，输出分类统计。
         summary = summarize_annotations(_jsonl(args.records), _jsonl(args.annotations))
         _write_json(args.output, summary)
         print(json.dumps(summary, ensure_ascii=False, indent=2))

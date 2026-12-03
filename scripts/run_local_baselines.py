@@ -25,6 +25,8 @@ from groupmem.shards import PUBLISHED_SPLIT, load_frozen_split, row_key, shard_s
 
 
 def main():
+    # 本函数将同一批公开题目、同一模型、同一解码设置分别送给多个检索方法。
+    # 模型加载/生成在本文件，题目循环和落盘在 runner.run，提示与正式计分在 qa.py。
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="Existing local Qwen chat model directory")
     parser.add_argument("--embedding-model", required=True, help="Existing local E5 directory")
@@ -137,6 +139,8 @@ def main():
     }
     details['model_files'] = {}
     for label, folder in [('qa', Path(args.model)), ('embedding', Path(args.embedding_model))]:
+        # JSON 配置计算内容哈希，权重此处记录文件大小；文件大小不等于完整权重哈希。
+        # hybrid 的 E5 safetensors 另外在前面的 embedding_sha 分支核对固定内容摘要。
         details['model_files'][label] = {
             'configuration_sha256': {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
                                      for p in sorted(folder.rglob('*.json'))},
@@ -184,6 +188,7 @@ def main():
         model = AutoModelForCausalLM.from_pretrained(
             args.model, local_files_only=True, dtype=dtype, attn_implementation="sdpa"
         ).to(args.device).eval()
+        # eval 切换推理行为；后面的 inference_mode 禁用梯度记录。这里不执行优化器或训练。
         eos_ids = model.generation_config.eos_token_id
         eos_ids = set(eos_ids if isinstance(eos_ids, list) else [eos_ids])
         print(f"Qwen ready in {time.perf_counter() - started:.1f}s", flush=True)
@@ -192,12 +197,16 @@ def main():
         # runner 将题目身份与 attempt 写入 context，用于将生成日志关联回逐题结果。
         class DirectClient:
             def __init__(self, *unused, **kwargs):
+                # runner 按 HTTP 客户端签名构造两个实例；这里忽略地址等参数，
+                # complete 闭包访问外层同一个 model/tokenizer，因此不重复加载两套 Qwen。
                 self.last_usage = None
                 self.last_finish_reason = None
                 self.context = None
                 self.tokenizer = tokenizer
 
             def complete(self, system_prompt, user_prompt, max_tokens):
+                # evaluate_question 每题先以512调用一次，再以256调用一次；返回字符串，
+                # last_usage/last_finish_reason 被 evaluate_question 拷贝到对应阶段的结果字段。
                 self.last_usage = None
                 self.last_finish_reason = None
                 # 使用模型自带的聊天模板并关闭 thinking，保存的哈希针对最终完整提示。
@@ -207,6 +216,8 @@ def main():
                     tokenize=False, add_generation_prompt=True, enable_thinking=False,
                 )
                 batch = tokenizer(prompt, return_tensors="pt").to(args.device)
+                # 单题 input_ids 为 [1,T]，attention_mask 随 **batch 一并传入 generate；
+                # n_input=T 同时用于上下文上限校验、输出切片和调用日志的 prompt_tokens。
                 n_input = batch.input_ids.shape[1]
                 # 输入加最大输出必须在上下文窗口内，超长题直接留下错误。
                 if n_input + max_tokens > model.config.max_position_embeddings:
@@ -218,6 +229,8 @@ def main():
                     torch.cuda.manual_seed_all(args.seed)
                 call_started = time.perf_counter()
                 with torch.inference_mode():
+                    # do_sample=True 配 temperature=0.2；top_p=1、top_k=0 不再做概率/词表截断。
+                    # 这里的 top_k 是生成采样参数，下面 run_args.top_k=10 才是检索证据条数。
                     result = model.generate(
                         **batch, do_sample=True, temperature=0.2, top_p=1.0, top_k=0,
                         max_new_tokens=max_tokens, pad_token_id=tokenizer.eos_token_id,
@@ -225,6 +238,8 @@ def main():
                 # generate 返回“输入+输出”，此处只解码新生成部分。
                 # 最后 token 是否为 EOS 决定 stop/length，并连同用量保留。
                 generated = result[0, n_input:]
+                # result 形状 [1,T+G]；选择第0个样本并跳过 T 个输入 token，得到长度 G 的输出。
+                # 日志计数包含生成的特殊 token，decode(skip_special_tokens=True) 才在展示时移除。
                 ended = int(generated[-1]) in eos_ids
                 self.last_finish_reason = "stop" if ended else "length"
                 self.last_usage = {"prompt_tokens": n_input, "completion_tokens": len(generated),
@@ -232,6 +247,8 @@ def main():
                 # QA 固定 max_tokens=512，judge 固定 256，因此可据此标记阶段。
                 # 若追问报告某题，先按题目/方法/attempt 找到这里的提示哈希和结束原因。
                 with (output / "generation-audit.jsonl").open("a", encoding="utf-8") as handle:
+                    # context 由 runner 在每次尝试前设置，哈希针对最终聊天模板字符串。
+                    # 审计脚本用它区分“检索上下文改变了”与“同提示下模型输出改变了”。
                     handle.write(json.dumps({
                         'question': self.context,
                         'stage': 'answer' if max_tokens == 512 else 'judge',
@@ -267,6 +284,8 @@ def main():
             if method in PRECOMPUTED_METHODS:
                 run_args.precomputed = args.precomputed
             run_path = runner.run(run_args, client_factory=DirectClient)
+            # runner 返回目录；这里读取它实际写出的 metrics/predictions，
+            # 核验 complete 与逐题键，再把该方法放入 benchmark-summary。
             metrics = json.loads((run_path / "metrics.json").read_text(encoding='utf-8'))
             if metrics['overall']['errors'] or not metrics['complete']:
                 raise RuntimeError(f'{method} is incomplete; see predictions.jsonl')
@@ -278,6 +297,7 @@ def main():
                         raise ValueError(f'Duplicate prediction for {qid}')
                     ids.add(qid)
             if len(ids) != metrics['expected_questions'] or (paired_ids is not None and ids != paired_ids):
+                # 第一种方法建立 paired_ids 参照；后续方法即使题数相同也必须逐个题号相同。
                 raise ValueError('Paired methods have incomplete or unequal question coverage')
             paired_ids = ids
             summary[method] = metrics
@@ -290,11 +310,13 @@ def main():
         details['sessions'].append({'wall_seconds': elapsed, 'cpu_seconds': time.process_time() - cpu_started,
                                     'ended_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
         details['wall_seconds'] = sum(s['wall_seconds'] for s in details['sessions'])
+        # 多次恢复的 sessions 累加；CPU 进程时间与单卡占用墙钟是两个指标。
         details['cpu_seconds'] = sum(s['cpu_seconds'] for s in details['sessions'])
         if args.device == "cuda":
             details['sessions'][-1]['peak_allocated_gpu_bytes'] = torch.cuda.max_memory_allocated()
             details['sessions'][-1]['peak_reserved_gpu_bytes'] = torch.cuda.max_memory_reserved()
             for name in ('peak_allocated_gpu_bytes', 'peak_reserved_gpu_bytes'):
+                # 峰值在会话之间取 max，不相加；allocated 是活跃张量，reserved 含缓存分配器预留。
                 details[name] = max(s[name] for s in details['sessions'])
             details["gpu_name"] = torch.cuda.get_device_name()
             details['gpu_hours'] = details['wall_seconds'] / 3600

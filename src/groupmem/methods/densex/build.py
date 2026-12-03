@@ -68,8 +68,8 @@ def _runtime_versions():
 
 
 def _http_service(args, model_path):
-    # HTTP 后端使用本地 vLLM。对照启动命令、模型路径、运行版本和非思考模板，
-    # 防止同名服务因启动参数不同而改变语料抽取和 token 计量。
+    # build 在 qwen-http 分支调用这里，取得逐消息抽取器和可存入 manifest 的服务身份。
+    # CPU 参数对应本地抽取客户端。实际生成由固定回环地址的 vLLM 执行。
     if (args.endpoint != propositions.QWEN_HTTP_ENDPOINT or not args.server_manifest or args.device != "cpu"
             or args.max_new_tokens != 512 or args.model_revision != propositions.QWEN_REVISION
             or (model_path.parent.name == "snapshots" and model_path.name != args.model_revision)):
@@ -87,6 +87,7 @@ def _http_service(args, model_path):
         raise ValueError("Expected the ready pinned vLLM service manifest with runtime versions")
 
     def option(flag):
+        # 每个固定选项必须有唯一的值，避免同一命令以重复选项覆盖已核验的配置。
         if command.count(flag) != 1 or command.index(flag) + 1 == len(command):
             raise ValueError(f"Invalid vLLM manifest option {flag}")
         return command[command.index(flag) + 1]
@@ -97,6 +98,8 @@ def _http_service(args, model_path):
         raise ValueError("vLLM model path, name, endpoint, or context differs from the fixed Qwen profile")
     extractor = propositions.HttpPropositionizer(model_path, args.endpoint)
     template = Path(option("--chat-template")).read_text(encoding="utf-8")
+    # 三方摘要要相等：启动命令指向的模板、服务清单以及抽取器本地 tokenizer 构造的模板。
+    # 这样才能把服务用量与本地计数直接比较。
     digest = hashlib.sha256(template.encode()).hexdigest()
     if digest != manifest.get("chat_template_sha256") or digest != extractor.chat_template_sha256:
         raise ValueError("vLLM chat template differs from the pinned non-thinking Qwen tokenizer")
@@ -110,11 +113,14 @@ def _http_service(args, model_path):
 
 
 def build(args):
+    # main 传入公开消息 JSONL、模型快照和生成参数。产出 propositions.jsonl 及 manifest.json，
+    # 供 retrieve_memories.py 载入后交给 PropositionRetriever 编码和排名。
     if min(args.max_new_tokens, args.batch_size) <= 0 or not args.model_revision.strip():
         raise ValueError("Provide positive token and batch limits and the local model revision")
     model_path = args.model.resolve()
     output = args.output.resolve()
     source = args.messages.read_bytes()
+    # sources 以 (domain, id) 为键并保留文件顺序，后续利用这个顺序判定检查点是否连续。
     sources = propositions.source_messages(json.loads(line) for line in source.splitlines() if line.strip())
     http = args.backend == "qwen-http"
     extractor, service = None, None
@@ -144,12 +150,14 @@ def build(args):
     with _output_lock(output / ".build.lock"):
         if args.resume:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            # 比较整份身份后再读检查点。即使消息集合相同，改变输入排列或批大小也会拒绝续建。
             if manifest["identity"] != identity:
                 raise ValueError("Resume rejected: source, extractor, model, or generation settings changed")
             for session in manifest.get("sessions", []):
                 if session["status"] == "running":
                     session.update(status="interrupted", wall_seconds=None)
             if manifest["status"] == "complete":
+                # 完成标记只说明上次构建状态。已完成文件仍须通过完整性与来源校验才可返回。
                 with rows_path.open(encoding="utf-8") as file:
                     propositions.index_records(sources, (json.loads(line) for line in file))
                 return rows_path
@@ -162,6 +170,7 @@ def build(args):
         # 仅读取已完成的合法源前缀。共用检查点逻辑只可修复末尾半行，其他损坏会报错。
         records = propositions.index_records(sources, _checkpoint(rows_path), partial=True)
         source_rows = list(sources.items())
+        # 单条记录有效只保证身份存在。插入顺序也须对应 sources 的连续前缀，才可定位恢复起点。
         if list(records) != [key for key, _ in source_rows[:len(records)]]:
             raise ValueError("Completed propositions must follow the ordered source prefix")
         if len(records) < len(source_rows):
@@ -173,7 +182,8 @@ def build(args):
             try:
                 if extractor is None:
                     extractor = propositions.LocalPropositionizer(model_path, args.backend, args.device, args.max_new_tokens)
-                # 从原批边界重放被打断的批次，保留原有批次划分，只追加此前没有持久化的消息。
+                # 整数除法把已写数量向下对齐到原批边界。教学假例：批大小 4，已写 6 条，
+                # 就从下标 4 重放该批，写入时跳过已在 records 中的第 5、6 条。
                 first_batch = len(records) // args.batch_size * args.batch_size
                 with rows_path.open("a", encoding="utf-8", newline="\n") as handle:
                     for offset in range(first_batch, len(source_rows), args.batch_size):
@@ -182,6 +192,7 @@ def build(args):
                         extracted = extractor.extract_many(batch.values())
                         batch_seconds = perf_counter() - batch_started
                         indexed = propositions.index_records(batch, extracted)
+                        # 抽取器须为本批每个 ID 返回一条合法记录，列表顺序也要一致才能逐行追加。
                         if list(indexed) != list(batch):
                             raise ValueError("Proposition batch results do not follow the source order")
                         # Save actual extraction wall time once, even after a partial-batch replay.
@@ -191,6 +202,7 @@ def build(args):
                         for key, record in indexed.items():
                             if key in records:
                                 continue
+                            # 本次生成的批次审计只附在首个新追加行，避免每行重复计量同一批次。
                             record.update(batch_audit)
                             batch_audit = {}
                             handle.write(json.dumps(record, ensure_ascii=False) + "\n")

@@ -25,6 +25,8 @@ def row_key(row):
 
 
 def partition_map(split):
+    # load_frozen_split、shard_split 和 merge_runs 都通过这张 qid->分区表对齐身份。
+    # result 在两个分区间共用，因此 dev 中已经出现的键不能再次进入 test。
     # 同时发现分区内重复与 dev/test 交叉，防止同一题被统计两次。
     result = {}
     for partition in ('dev', 'test'):
@@ -38,6 +40,8 @@ def partition_map(split):
 
 def load_frozen_split(path, benchmark, domains, categories):
     """Select complete cells from a published split, keeping their original labels."""
+    # 本地运行脚本先调用它。返回保留 seed 等原配置、只缩小题目范围的 split 对象，
+    # 后续 shard_split 在这个已验证范围内分工，不重新决定哪题属于 dev/test。
     split = json.loads(Path(path).read_text(encoding='utf-8'))
     cells = {(domain, category) for domain in domains for category in categories}
     # 从已发布题号选择领域/题型，保持原有 dev/test 标签；缺题和未知题都报错。
@@ -45,6 +49,7 @@ def load_frozen_split(path, benchmark, domains, categories):
     expected = {(domain, category, q['id']) for domain, category in cells
                 for q in load_questions(question_file(benchmark, domain, category), domain, category)}
     if not expected or published != expected:
+        # 两个集合差分别表示划分漏了语料中的题、或划分引用了不存在的题。
         raise ValueError(f'Frozen split and benchmark disagree in selected cells: '
                          f'{len(expected - published)} missing, {len(published - expected)} unknown question IDs')
     return {**split, **{part: [row for row in split[part] if row_key(row) in published]
@@ -58,6 +63,8 @@ def shard_split(split, index, count):
     keys = sorted(partition_map(split))
     # 对同一有序列表按步长切片，各 shard 互斥且并集完整，适合多卡并行。
     selected = set(keys[index::count])
+    # 教学例：有序键 [q0,q1,q2,q3,q4] 分两片，index=0 得 q0/q2/q4，index=1 得 q1/q3。
+    # 各位置模 count 的余数唯一，故不会抢同题；下面仍按原分区列表顺序输出。
     return {**split, **{p: [r for r in split[p] if row_key(r) in selected] for p in ('dev', 'test')}}
 
 
@@ -79,6 +86,8 @@ def implementation_signature(root, commit):
     # 核心文件使用内容哈希，生成端额外比较 DirectClient 与加载设置的 AST。
     # 核心注释变化也会改变内容哈希，因此此签名比“可执行语义相同”更严格。
     signature = {path: hashlib.sha256(content(path)).hexdigest() for path in selected}
+    # DirectClient 定义在 main 内部，用 ast.walk 才能找到嵌套类；仅比较完整提交号
+    # 会把无关调度修改也视为模型行为变化，所以生成端另抽取实际执行的节点。
     tree = ast.parse(content('scripts/run_local_baselines.py'))
     nodes = [node for node in ast.walk(tree)
              if isinstance(node, ast.ClassDef) and node.name == 'DirectClient']
@@ -89,12 +98,16 @@ def implementation_signature(root, commit):
     if not any(isinstance(node, ast.ClassDef) for node in nodes):
         raise ValueError('Cannot verify local generation implementation')
     signature['local_generation_ast'] = hashlib.sha256(
+        # include_attributes=False 不计源码行号等位置；但类内的常量、调用参数和字符串仍在 AST 中。
         '\n'.join(ast.dump(node, include_attributes=False) for node in nodes).encode()).hexdigest()
     return signature
 
 
 def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "dense"), partition="all"):
     """Merge completed method directories, refusing missing IDs or mixed protocols."""
+    # scripts/merge_local_baselines.py 的入口。parts 是各方法子目录，split_path 给最终全集。
+    # 返回 method->metrics，同时持久化合并预测与 aggregation 来源；当前允许的方法来自 METHODS。
+    # records[method][qid] 既用于去重，也保证可按相同题目顺序重新计算各方法分数。
     output, split_path = Path(output), Path(split_path)
     if output.exists():
         raise ValueError('Aggregate output already exists')
@@ -124,6 +137,8 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
             raise ValueError('Aggregated shards must cover the requested partition without a limit')
         protocol = {k: v for k, v in config.items()
                     if k not in {'method', 'output', 'project_root', 'benchmark', 'split', 'resume'}}
+        # 主机路径、分片 split 路径和方法名允许不同；模型、K、生成设置等实验条件必须相同。
+        # split 文件各片必然不同，其题目成员稍后对照完整 expected 单独验证。
         protocol['benchmark_commit'] = manifest['benchmark_git']['commit']
         protocol['inputs'] = {k: v for k, v in manifest['input_sha256'].items() if k != 'split'}
         run = json.loads((part.parent / 'run-config.json').read_text(encoding='utf-8'))
@@ -138,6 +153,7 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
         elif protocol != reference_protocol or runtime != reference_runtime or signature != reference_implementation:
             raise ValueError('Shards differ in protocol, runtime, model, input, or core implementation')
         subset = partition_map(json.loads((part.parent / 'split.json').read_text(encoding='utf-8')))
+        # subset 不仅必须在全集内，每个键的 dev/test 标签也必须与公布划分相同。
         if any(key not in expected or expected[key] != value for key, value in subset.items()):
             raise ValueError('Shard changes the frozen dev/test membership')
         part_records = [json.loads(line) for line in (part / 'predictions.jsonl').read_text(encoding='utf-8').splitlines()]
@@ -153,6 +169,8 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
             if key not in subset or record.get('partition') != expected.get(key):
                 raise ValueError('Question missing from split or incorrect partition')
             if key in seen or key in records[method]:
+                # seen 抓同一文件内部重复；records[method] 抓同一方法跨分片重复。
+                # 不同方法答同一道题是配对比较所需，不属于这里要禁止的重复。
                 raise ValueError('Duplicate result across shards')
             seen.add(key)
             records[method][key] = record
@@ -178,6 +196,8 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
         (method_output / 'predictions.jsonl').write_text(
             ''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in ordered), encoding='utf-8')
         metrics = summarize(ordered)
+        # 重新从合并后的逐题 judge 文本计数，不能直接平均不同大小分片的 accuracy。
+        # 例如 1/2 与 9/10 的合并准确率是 10/12，而不是 (50%+90%)/2。
         metrics.update(complete=True, expected_questions=len(expected))
         write_json(method_output / 'metrics.json', metrics)
         summary[method] = metrics

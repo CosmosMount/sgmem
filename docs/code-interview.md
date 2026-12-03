@@ -149,3 +149,71 @@ python scripts/evaluation/replay_cases.py --list
 当前重构版有一个历史审计入口限制：`analyze_reply_qa.py` 固定比较 `src/groupmem/runner.py`，而旧运行在 `src/sgmem` 下。直接拿旧原始运行执行它或其上层 `analyze_exploration.py` 会遇到路径/键不兼容，应在对应历史提交下重审；上面的离线核验入口不受此问题影响。完整说明见[评测与结果复核](evaluation.md)。
 
 注释版本保留模型提示、参数、算法和保存结果。源码中的注释说明当前实现，不能替代实际运行，也不能将历史测试数量当作重构版当前测试结果。当前仓库没有 `tests/` 目录；面试时应分别说明静态代码核对、归档证据复算和真实模型推理三类验证。
+
+## 8. 第二遍：逐行精读与跨函数追踪
+
+读过第 3 节后，按下面的调用关系打开源码。关键计算旁的中文注释进一步说明了维度、索引、排序、判断条件和下游用途。面试时，应先指出正在解释的变量来自哪里，再解释这一行怎样改变它，最后指出结果由哪个函数使用。
+
+### 8.1 一道题的函数调用关系
+
+```mermaid
+flowchart TD
+    local["run_local_baselines.main：加载一次模型，定义 DirectClient"] --> run["runner.run：选题、恢复、逐题调度"]
+    http["cli.main：HTTP 运行入口"] --> run
+    run --> online["build_retriever → retrieve：在线检索"]
+    run --> offline["load_rankings：核验离线排名及来源"]
+    online --> qa["evaluate_question：接收原消息或已渲染证据"]
+    offline --> raw["K 条原消息命中"]
+    offline --> budget["select_units：按实际 tokenizer 选证据前缀"]
+    raw --> qa
+    budget --> qa
+    qa --> prompt["format_message / build_answer_prompt"]
+    prompt --> answer["answer_client.complete → extract_final"]
+    answer --> judge["加入参考答案 → judge_client.complete"]
+    judge --> verdict["extract_final → parse_judgment + official_correct"]
+    verdict --> record["runner 保存尝试、最终预测 → summarize"]
+    record --> part2["build_annotation_template → 人工补标 → summarize_annotations"]
+```
+
+这里的两个入口共用 `runner.run`；本地入口通过 `client_factory=DirectClient` 替换客户端实现。`DirectClient` 定义在 `main` 内部，访问外层已经加载的模型和 tokenizer。回答与判分的两个客户端实例共享模型权重，但分别保存自己的最近一次用量和结束原因。
+
+图中的 `format_message` 只用于原消息；`select_units` 返回的 `documents` 已经渲染好，`evaluate_question` 不会再给它们套一次原消息标签。参考答案到判分阶段才加入，在线检索器收到的是问题文本、K 和公开提问者 ID。
+
+### 8.2 老师指着关键代码行时，应解释什么
+
+下面的表达式均可在对应函数中直接搜索；表内的小数组和计数是教学例子，不是新实验结果。
+
+| 位置 / 核心表达式 | 这一行的具体含义 | 和前后代码的联系 |
+|---|---|---|
+| `DenseRetriever.retrieve`：向量矩阵与查询向量的 `@` | 消息矩阵为 `N×D`，查询为 `D`，得到每条消息一个分数，共 `N` 个；归一化后点积就是余弦相似度 | 构造函数先用 `self.model.encode` 编码消息，`retrieve` 再编码查询；稳定降序排序得到原消息下标，再构造统一 hit |
+| BM25 / Dense：`np.argsort(-scores, kind="stable")[:top_k]` | 负号使升序排序等价于按原分数降序；稳定排序让相同分数沿用输入顺序；切片才限制条数 | 返回的是下标，须用同一个下标取 `self.messages` 和 `scores`，不能把下标当消息 ID |
+| `query_plan`：范围线索、人物线索、`content_query` | 群组/阶段/话题来自消息中真实出现的名称；人物来自明确指代或受条件限制的提问者回退；剩余问题供范围内正文排序 | 输出给 `candidate_orders`；记忆方法也复用同一个计划，但只在已有候选中判断元数据 |
+| `candidate_orders`：布尔 `scope` / `actor` 掩码 | 数组位置与全库消息顺序一致，逐位置组合范围与人物条件；不同方法分支决定使用哪些条件 | 过滤后仍使用全库 BM25 的分数，不是对每个小群组重建一套 IDF |
+| `reciprocal_rank_fusion`：`1.0 / (60 + rank)` | 累加名次贡献而非原始分数；同一消息出现在多条支路会获得多次贡献 | 输入各支路的消息下标序列，返回融合后的下标和分数；`retrieve_with_trace` 再取最终 K 条 |
+| `BM25ReplyRetriever.expand`：保留前缀与回复槽 | 从最终保留的正文种子探索有界父子回复；候选还需通过资格和词法门槛，不能直接把所有邻居追加进去 | `retrieve` 先得到正文排序，`expand` 决定哪些尾部位置可以被替换，并保存路径和拒绝原因供诊断 |
+| `PropositionRetriever.retrieve`：`np.maximum.reduceat(scores, self.offsets[:-1])` | `offsets` 标记每条父消息的命题分段；每段取最高分，一个父消息只产生一个候选分数 | 命题向量先得到命题分数，再投影回父消息；QA 主协议消费原消息，native 分支才消费命题文本 |
+| `PropositionRetriever.retrieve_native`：`np.searchsorted(self.offsets, position, side="right") - 1` | 把命题位置反查为父消息下标；`right` 让恰好落在分段起点的位置归到新的一段 | native 单元同时保存命题文本和父消息来源，后续预算选择与审计依靠该来源关系 |
+| `RaptorRetriever.retrieve`：反向遍历节点并比较得分 | 上层节点的编号较大；从后向前把较高分传播到孩子，叶子继承其相关祖先中最好的分数 | 叶子再映射原消息，多条路径可能汇合；该过程不是把祖先得分一路相加 |
+| `PairedMemoryRetriever.rank`：`base` 与 `metadata` 两条名次序列 | 两条序列中的数值是同一候选池的位置；元数据仅对命中的位置增加 RRF 贡献 | `ids[position]` 转回真实消息 ID；与在线结构支路不同，这一步不能新增池外消息 |
+| `select_units`：完整提示 token 数减空证据提示 token 数 | 度量证据实际增加的输入长度，包含编号、分隔符和聊天模板的影响；不是字符长度，也不是单段 token 数简单相加 | 每增加一个候选都重算整个前缀；第一条超预算就停止，`runner` 再与真实回答调用的 prompt 用量核对 |
+| `DirectClient.complete`：`result[0, n_input:]` | 输出包含输入提示和新生成内容；第一个索引取单题样本，切片去掉前面的输入 tokens | 只解码新生成部分，避免把提示误当答案；生成 token 计数还包括被解码器省略的特殊 token |
+| `evaluate_question`：先保存回答，再调用 judge | 回答与判分是两个阶段，不能在第二次调用后才读取第一次的用量；判分异常以 `JudgeFailure.partial` 保留已生成答案 | `runner` 接住异常，保存失败尝试；成功返回时把 `answer` 复制为 Part 2 使用的 `prediction` |
+| `official_correct`：删去非英文字母后整串等于 `correct` | `Correct.` 通过；`Incorrect` 和 `Correct because ...` 不通过；这是严格格式匹配，没有置信度阈值 | `parse_judgment` 仅作宽松诊断；`summarize` 用保存的 judge 文本重新计算正式分子 |
+| `summarize.aggregate`：`correct / total` 与错误状态 | 分母是传入的最终记录数，包括正常完成但答错或 unclear 的记录；存在调用错误时不报告完整准确率 | 外层 `runner` 还检查实际题目覆盖和 `complete`；本函数本身不检测缺题或重复题 |
+| `summarize_annotations`：`evidence_set & retrieved_ids` / `evidence_set <= retrieved_ids` | 前者判断至少命中一条，后者判断所有支持消息都命中；只有支持集合非空才进入统计 | 同一个失败可能有多标签，但只有一个主标签；证据覆盖、主标签和多标签必须各用自己的分母 |
+| `select_exploration.select`：`(-correct, -grounded_repairs, gpu_hours)` | `min` 按元组从左到右比较；负号让更多正确题和更多有证据修复优先，随后才比较较小成本 | 全部指标相同则沿用候选顺序；依据来自 dev，输出冻结记录供 test 审计读取 |
+| `analyze_frozen_test.audit_generation`：题目、尝试号、阶段组成的键 | 同题重试不能覆盖历史调用；回答与判分也不能混为一次调用 | 配对比较使用双方各自最终成功尝试，早先失败调用仍计入重试资源 |
+
+### 8.3 三个值得手算的例子
+
+**RRF：多支路命中为什么可能超过某一路第一名？** 设 A 只在 BM25 排第一，B 在 BM25 排第二、Dense 排第三。A 得 `1/61≈0.01639`，B 得 `1/62+1/63≈0.03200`，因此 B 排在 A 前。这个例子说明融合比较的是排名证据，不要求 BM25 与余弦分数同尺度。继续追问时，应能指出融合后的下标如何取回原消息，及同分如何确定顺序。
+
+**Dense X：为什么同一消息的多条命题不占多个前十名额？** 设三条消息分别有 2、1、3 条命题，`offsets=[0,2,3,6]`，命题分数为 `[0.2,0.8,0.5,0.4,0.9,0.1]`。`reduceat` 得到父消息分数 `[0.8,0.5,0.9]`，原消息排序为第三、第一、第二。若老师改问 native 分支，命题位置 4 经 `searchsorted(..., side="right")-1` 得父下标 2；但 native 的排名单位仍是命题，不能把它和父消息排名混为一谈。
+
+**配对比较：净增与正确率差为什么必须基于同题？** 假设同一批 20 题中，实验方法独自答对 5 题、对照独自答对 3 题，净增为 2 题，准确率差为 `2/20=0.10`，即 10 个百分点。两边同对或同错也在 20 题分母内；精确 McNemar 只用 `5+3=8` 个不一致对。若仅看两个汇总正确数而不核对题目键，就无法确认这是否是一组合法的配对比较。
+
+### 8.4 成员互问时，不只停在当前函数
+
+每次选择一个关键函数，沿上下游各追一步。例如讲 `PropositionRetriever.retrieve` 时，先解释建库记录如何形成命题分段，再说明返回的 hit 如何进入 `PairedMemoryRetriever.raw_candidates`、导出的排名如何经 `load_rankings` 回到统一 QA。讲 `official_correct` 时，先解释 judge 文本如何被 `extract_final` 提取，再解释结果如何进入逐题记录、准确率和 Part 2 失败筛选。
+
+对任何一处核心计算，都应能回答：输入是什么类型和形状；循环或切片处理哪些元素；空值、同分、超预算或异常走哪条分支；返回值怎样影响下一步；有哪些逐题文件可以证明该路径实际运行过。遇到源码未覆盖的情形，应明确说明实现边界，不能用注释推断代码不存在的能力。

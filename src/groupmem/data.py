@@ -13,6 +13,8 @@ from typing import Any
 
 def load_messages(path: str | Path) -> list[dict[str, Any]]:
     """Read one domain's channels in the order used by the official baselines."""
+    # runner/prepare_memory_inputs 先调用此函数；返回平铺消息列表，索引中的第 i 行向量或分数
+    # 对应列表第 i 条消息。之后的检索器返回这条消息对象，QA 与 Part 2 再利用其元数据。
     with Path(path).open(encoding="utf-8") as file:
         channels = json.load(file)
     if not isinstance(channels, dict):
@@ -39,6 +41,8 @@ def load_messages(path: str | Path) -> list[dict[str, Any]]:
                 raise ValueError(f"Missing or invalid content for message {message_id!r}")
             # get() 保留缺失字段为 None，避免把推测的人物、时间或回复关系当成事实。
             messages.append({
+                # 上游 msg_node/author 转成统一 id/speaker；group 来自外层频道键，
+                # 这一步是字段适配，保留原值，未用模型抽取或猜测身份。
                 "id": message_id,
                 "content": content,
                 "speaker": message.get("author"),
@@ -52,6 +56,8 @@ def load_messages(path: str | Path) -> list[dict[str, Any]]:
     # 与官方加载顺序一致。检索分数相同时，稳定排序会使用这一原始顺序。
     # 当前基准共享每域完整历史，这一步排序本身没有实现逐题时间过滤。
     messages.sort(key=lambda m: (m["group"], m["timestamp"] or "", m["id"]))
+    # 排序键依次比较群组、原时间戳字符串、消息ID；缺时间戳用空串，因此同群排在有时间前面。
+    # 这里没有把时间解析为 datetime，不能把该排序当成任意时区字符串的通用时间比较器。
     return messages
 
 
@@ -61,6 +67,8 @@ def load_questions(path: str | Path, domain: str, category: str) -> list[dict[st
     Question IDs are unique within a domain/category file, not across domains.
     Callers must identify a question with (domain, category, id).
     """
+    # runner 用返回的完整题目评测；prepare_memory_inputs 则显式只复制公开字段，
+    # 形成建库/检索可读的问题包。因此应沿调用链检查字段去向，而非只看这里是否加载 answer。
     # JSONL 一行一道题；返回的 answer 供 judge 和事后分析使用。
     # 题号可能在别的领域或题型中重用，完整身份是 (domain, category, id)。
     questions = []
@@ -86,6 +94,7 @@ def load_questions(path: str | Path, domain: str, category: str) -> list[dict[st
                 "asking_user_id": question.get("asking_user_id"),
                 "answer": question["answer"],
                 "domain": domain,
+                # domain/category 由当前文件所属的遍历位置确定，防止不同文件中重用的 id 相撞。
                 "category": category,
             })
     return questions

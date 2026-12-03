@@ -29,36 +29,43 @@ def check(ok, message):
         raise ValueError(message)
 
 
-# 按题目、阶段及最终成功尝试绑定调用，确保每题回答和判分齐全。早先尝试另计资源。
+# compare 两次调用本函数。返回 {(题目键, 阶段): 调用记录}，供最终预测和两侧提示对齐。
 def audit_calls(path, method, dev, *, allow_other_partitions=False, attempts=None):
     """Match each saved prediction to its successful attempt, retaining the full audit on disk."""
     calls = {}
     for row in read_rows(path):
         q = row["question"]
         qid = key(q)
+        # 归档 BM25 日志包含全部划分，只有这一侧允许略过非 dev。新运行中的越界题触发校验。
         if allow_other_partitions and qid not in dev:
             continue
         call = qid, row["stage"]
         check(q["method"] == method and qid in dev and row["stage"] in ("answer", "judge"),
               f"Unexpected or duplicate call: {call}")
+        # 新方法的最终尝试号来自 predictions。旧归档没有重试映射时按第 1 次处理。
         expected_attempt = attempts[qid] if attempts is not None else 1
         attempt = q.get("attempt", 1)
         check(isinstance(attempt, int) and 1 <= attempt <= expected_attempt, f"Unexpected attempt: {call}")
+        # 早先调用仍在磁盘日志中，compare 后续单独计成本。这里保留最终尝试的每个阶段。
         if attempt < expected_attempt:
             continue
         check(call not in calls, f"Unexpected or duplicate call: {call}")
         calls[call] = row
+    # 题目与两个阶段的笛卡尔积给出全部必需键。例如 179 道 dev 题应有 358 条最终调用。
     check(set(calls) == {(qid, stage) for qid in dev for stage in ("answer", "judge")}, "Incomplete call audit")
     return calls
 
 
-# 同一题上仅实验方法答对算 gain，仅对照答对算 loss。净增为两者之差，各子集独立计数。
+# compare、dev 矩阵与冻结 test 都复用此配对函数。每行已对齐同一道题的两种官方判分。
 def paired(rows, method, control):
+    # 仅实验方法正确算 gain，仅对照正确算 loss。两边同对错都留在题数分母，净增是 gain − loss。
     gains = sum(r[method] and not r[control] for r in rows)
     losses = sum(r[control] and not r[method] for r in rows)
     return {"questions": len(rows), "gained": gains, "lost": losses, "net": gains - losses}
 
 
+# compare 按字段将同一表切为 changed 与 unchanged，每组的 questions 仅计本组题数。
+# 例如上下文变化组有 12 题，gain 3、loss 1，则净增 2 题，准确率差为 2/12。
 def paired_by_context(rows, method, control, field):
     return {"all": paired(rows, method, control),
             "changed": paired([r for r in rows if r[field]], method, control),
@@ -126,13 +133,14 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
     check(all(signature[k] == v for k, v in baseline_signature.items() if k not in excluded),
           "Data, QA, runner or generation code differs")
 
-    # 按题目键匹配两条归档基线和本方法，使用保存的官方判分文本复算准确率。
+    # 此后使用相同 179 道题的 BM25、Dense 和本方法判决。analyze_exploration 汇总各次 compare 的返回。
     baseline = [r for r in read_rows(evidence / "outcomes.jsonl") if r["partition"] == "dev"]
     records = {m: [r for r in baseline if r["method"] == m] for m in ("bm25", "dense")}
     records[method] = read_rows(folder / "predictions.jsonl")
     indexed, metrics = {}, {}
     for m, group in records.items():
         indexed[m] = {key(r): r for r in group}
+        # 键集合查缺题或越界，列表长度查重复，再用保存的 judge_answer 复算正式判分。
         check(set(indexed[m]) == dev and len(group) == len(dev), f"Missing, duplicate or extra questions in {m}")
         check(all(r["partition"] == "dev" and r["method"] == m and r["status"] == "ok"
                   and r["official_correct"] == official_correct(r["judge_answer"]) for r in group), f"Invalid {m} record")
@@ -144,6 +152,7 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
     old = audit_calls(bm25_audit, "bm25", dev, allow_other_partitions=True)
     attempts = {qid: r.get("attempt", 1) for qid, r in indexed[method].items()}
     new = audit_calls(run / "generation-audit.jsonl", method, dev, attempts=attempts)
+    # 结构化探针保存每道题的最终前十。这里提取相对 BM25 的改动，回复探针则已经存成差异。
     if structured:
         check(len(probe["questions"]) == len(dev) and {key(r) for r in probe["questions"]} == dev,
               "Retrieval probe does not cover the fixed development questions")
@@ -158,18 +167,20 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
               "E5 revision differs from retrieval probe")
         reply_changes = {key(r): r["final_ids"] for r in probe["changed_from_reply"] if r["method"] == method}
         changes.update(reply_changes)
-    # 检索 ID 顺序须与探针逐题一致。核对回答提示哈希是否随上下文变化、判分提示哈希是否随回答变化。
-    # 这里核对保存日志之间的一致性。从原文重新构造提示或调用模型须另走对应流程。
+    # questions 将逐题正式判分、上下文是否变化及回答一起交给配对统计和冻结阶段。
     questions = []
     for qid in sorted(dev):
         a, b = indexed[method][qid], indexed["bm25"][qid]
         ids = [h["message"]["id"] for h in a["retrieval"]]
+        # 比较有序列表，同一组消息换顺序也会改变提示。没有变化记录时应等于基线排序。
         changed = ids != b["retrieved_ids"]
         check(ids == changes.get(qid, b["retrieved_ids"]), f"Retrieval differs: {qid}")
         for stage in ("answer", "judge"):
             call = new[qid, stage]
             check(call["usage"] == a[stage + "_usage"] and call["finish_reason"] == a[stage + "_finish_reason"],
                   f"Generation trace differs: {qid}/{stage}")
+        # 回答提示依赖有序检索上下文，判分提示依赖保存的回答和共同参考答案。
+        # 此处是两侧归档哈希的一致性比较，未从原文重建提示。
         prompt = new[qid, "answer"]["prompt_sha256"]
         check(changed == (prompt != old[qid, "answer"]["prompt_sha256"]), f"Answer prompt mismatch: {qid}")
         same_answer = a["answer"] == b["answer"]
@@ -200,6 +211,7 @@ def compare(run, bm25_audit, evidence, method="bm25-reply", probe_file=None):
         report["prompt_check"] = "Relative hash consistency with archived controls; generation code and input files also locked"
         if method.startswith("hybrid"):
             report["embedding_weight_sha256"] = runtime["embedding_weight_sha256"]
+    # 按最终尝试号筛出较早调用。它们计入 retry_calls/重试用量，即使未进入最终判分。
     retries = [r for r in read_rows(run / "generation-audit.jsonl")
                if r["question"].get("attempt", 1) < attempts[key(r["question"])]]
     if retries:

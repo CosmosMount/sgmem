@@ -29,6 +29,7 @@ def utc(value):
 
 def index_rows(rows, expected, label):
     indexed = {key(row): row for row in rows}
+    # 字典键集合检查缺题和额外题。另比较原列表长度，捕获键相同而被覆盖的重复行。
     check(set(indexed) == expected and len(indexed) == len(rows), f"Missing, duplicate or extra question in {label}")
     return indexed
 
@@ -45,7 +46,7 @@ def check_signature(commit, source, signature):
           f"Implementation differs from the freeze: {commit}")
 
 
-# 先复核完整 dev 矩阵及回复归档的哈希，逐题正确标记必须与汇总和固定对照一致。
+# dev 选型与冻结 test 共用此校验。输入 dev 比较与冻结记录，发现矩阵或对照不符即报错。
 def audit_development(report, freeze, evidence, dev):
     methods = {"bm25", "dense", *REPLY_REPORTS, *STRUCTURED_METHODS}
     check(report["complete_matrix"] is True and set(report["runs"]) == set(STRUCTURED_METHODS)
@@ -58,11 +59,13 @@ def audit_development(report, freeze, evidence, dev):
               and run["benchmark_commit"] == freeze["benchmark_commit"], f"Development inputs changed for {method}")
         indexed = index_rows(run["questions"], dev, f"{method} dev")
         for name in (method, "bm25", "dense"):
+            # 逐题布尔值求和应等于正确题数。分母必须是完整 dev，且错误数为零。
             flags = [row[name] for row in indexed.values()]
             overall = metrics[name]["overall"]
             check(all(type(flag) is bool for flag in flags) and sum(flags) == overall["correct"]
                   and overall["total"] == overall["completed"] == len(dev) and overall["errors"] == 0
                   and run["metrics"][name] == metrics[name], f"Development metrics changed for {name} in {method}")
+        # 固定对照按题保存两种基线的布尔值。仅总正确数相等仍可能对错题目不同，导致配对结果改变。
         controls = {qid: (row["bm25"], row["dense"]) for qid, row in indexed.items()}
         check(reference_controls is None or controls == reference_controls, f"Paired development controls changed for {method}")
         return controls
@@ -72,6 +75,7 @@ def audit_development(report, freeze, evidence, dev):
         controls = audit_rows(run, method, controls)
     for method, filename in REPLY_REPORTS.items():
         path = evidence.parent / filename
+        # 回复对照另有归档文件，先核对文件字节哈希再沿用同样的逐题检查。
         check(digest(path) == report["reply_control_sha256"][method], f"Development archive hash changed for {method}")
         audit_rows(read(path), method, controls)
 
@@ -83,12 +87,13 @@ def audit_development(report, freeze, evidence, dev):
           "Freeze disagrees with the development scores or omits the reason")
 
 
-# 检查每题尝试号连续，早先尝试明确记录失败，最后一次须等于已保存预测。
+# audit_test 用最终预测索引核对 attempts.jsonl。返回题目键到完整尝试序列的字典。
 def audit_attempts(path, indexed, method):
     attempts = {}
     for row in read_jsonl(path):
         qid = key(row)
         check(qid in indexed and row["partition"] == "test" and row["method"] == method, f"Unexpected attempt: {qid}")
+        # 尝试号从 1 连续递增。只有最后一次应和最终预测逐字段一致，早先尝试应带错误状态与原因。
         previous = attempts.get(qid, [])
         number = row["attempt"]
         check(type(number) is int and number == len(previous) + 1 and number <= indexed[qid]["attempt"],
@@ -98,12 +103,13 @@ def audit_attempts(path, indexed, method):
         else:
             check(row["status"] == "error" and row["error"], f"Invalid earlier attempt: {qid}/{number}")
         attempts.setdefault(qid, []).append(row)
+    # 每道题都要有完整尝试序列。仅保存最后一次成功会丢失失败的定位和成本。
     check(set(attempts) == indexed.keys() and all(len(rows) == indexed[qid]["attempt"] for qid, rows in attempts.items()),
           f"Incomplete attempt log for {method}")
     return attempts
 
 
-# 用题目、尝试号、回答或判分阶段匹配日志。核对 token 上限、截断、时间和重试提示哈希。
+# audit_test 将尝试字典传入本函数，返回 {(题目键, 尝试号, 阶段): 调用}，保留重试与最终调用。
 def audit_generation(path, attempts, method, generation):
     calls = {}
     for call in read_jsonl(path):
@@ -113,21 +119,25 @@ def audit_generation(path, attempts, method, generation):
         check(qid in attempts and question["method"] == method and stage in STAGES and label not in calls
               and type(number) is int and 1 <= number <= len(attempts[qid]), f"Unexpected or duplicate call: {label}")
         usage, limit, finish = call["usage"], generation[stage + "_max_tokens"], call["finish_reason"]
+        # total 必须等于 prompt 加 completion。length 表示按冻结上限截断，输出 token 应等于上限。
         check(set(usage) == set(USAGE) and all(type(usage[k]) is int and usage[k] > 0 for k in USAGE)
               and usage["total_tokens"] == usage["prompt_tokens"] + usage["completion_tokens"]
               and usage["completion_tokens"] == call["output_tokens"] <= call["max_tokens"] == limit
               and finish in ("stop", "length") and (finish == "stop" or call["output_tokens"] == limit)
               and re.fullmatch(r"[0-9a-f]{64}", call["prompt_sha256"])
               and math.isfinite(call["seconds"]) and call["seconds"] >= 0, f"Invalid generation call: {label}")
+        # 用 1 起始的尝试号索引 0 起始的列表。判分必须排在同一尝试的回答之后，并逐项核对用量和结束原因。
         row = attempts[qid][number - 1]
         check(stage != "judge" or (qid, number, "answer") in calls, f"Judge before answer: {label}")
         check(usage == row[stage + "_usage"] and finish == row[stage + "_finish_reason"],
               f"Generation trace differs from attempt: {label}")
+        # 回答重试须沿用已记录的同题回答提示。判分提示还取决于该次回答，可能随重试变化。
         if stage == "answer" and number > 1:
             previous = [calls[qid, n, stage] for n in range(1, number) if (qid, n, stage) in calls]
             check(all(c["prompt_sha256"] == call["prompt_sha256"] for c in previous),
                   f"Answer prompt changed across retries: {qid}")
         calls[label] = call
+    # 成功尝试的两阶段必须齐全，失败尝试则检查已记录用量的阶段。例如回答成功而判分失败时可仅有回答记录。
     check(all((qid, row["attempt"], stage) in calls
               for qid, rows in attempts.items() for row in rows for stage in STAGES
               if row["status"] == "ok" or row.get(stage + "_usage") is not None),
@@ -135,7 +145,7 @@ def audit_generation(path, attempts, method, generation):
     return calls
 
 
-# 完整单方法 test 与原始尝试均须晚于冻结时间。源码签名、运行脚本和实际参数须符合归档协议。
+# analyze 各审计一份选中方法/对照归档。本函数返回预测索引、调用索引、运行配置和核验汇总。
 def audit_test(run, method, reference, freeze, frozen_at, signature, split, test):
     folder = run / method
     runtime, manifest = read(run / "run-config.json"), read(folder / "manifest.json")
@@ -144,6 +154,7 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
           and args["full"] is True and args["partition"] == cfg["partition"] == "test"
           and args["shards"] == 1 and args["shard_index"] == 0 and cfg["method"] == method
           and manifest["expected_questions"] == len(test), f"Expected a complete single-method test run: {run}")
+    # 同时检查整个运行和方法原始启动时间，避免把冻结前开始、冻结后续跑的归档当成合规 test。
     check(frozen_at < utc(runtime["started_at_utc"]) and frozen_at < utc(manifest["started_at_utc"]),
           f"Run or its original attempt started before the freeze: {run}")
     check(runtime["project_git"] == manifest["project_git"] and manifest["project_git"]["status"] == ""
@@ -151,11 +162,12 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
           f"Dirty source or benchmark mismatch: {run}")
     commit = manifest["project_git"]["commit"]
     check_signature(commit, freeze["source_commit"], signature)
+    # 用归档提交中的启动脚本核对脚本哈希。空补丁哈希与干净状态共同约束启动时源码。
     launcher = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{commit}:scripts/run_local_baselines.py"])
     check(runtime["script_sha256"] == sha256(launcher).hexdigest()
           and runtime["tracked_patch_sha256"] == sha256(b"").hexdigest(), f"Run launcher or tracked patch differs: {run}")
 
-    # 实际运行范围只保留 test，完整划分另存并绑定原 SHA256。固定模型、提示、种子与检索 K。
+    # full-split 保存完整划分，实际 split 置空 dev。另按字节哈希核对实际划分和各输入文件。
     scope = {**split, "dev": []}
     check(runtime["source_split_sha256"] == freeze["split_sha256"] and read(run / "full-split.json") == split
           and read(run / "split.json") == scope, f"Saved test split differs from the frozen scope: {run}")
@@ -171,14 +183,16 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
     check(manifest["input_sha256"] == {**protocol["inputs"], "split": digest(run / "split.json")},
           f"Benchmark inputs or split file changed: {run}")
     index_rows(manifest["question_ids"], test, f"{method} manifest")
-    # 逐题对齐检索原文及上下文格式、模型输出和最终判决，再用已保存判决复算指标。
+    # manifest 题目键和预测题目键各自与固定 test 集比较。
     rows = read_jsonl(folder / "predictions.jsonl")
     indexed = index_rows(rows, test, f"{method} predictions")
     for qid, row in indexed.items():
         messages = [hit["message"] for hit in row["retrieval"]]
+        # 同一顺序的 K 条唯一消息经 format_message 应逐项等于保存的上下文。
         check(len(messages) == len({message["id"] for message in messages}) == cfg["top_k"]
               and row["retrieved_docs"] == [format_message(message) for message in messages],
               f"Missing, duplicate or reformatted retrieved passage: {method}/{qid}")
+        # 从保存的原回答/判分响应提取最终文本，再分别核对宽松解析与正式计分。
         check(row["status"] == "ok" and row["partition"] == "test" and row["method"] == method
               and type(row["attempt"]) is int and row["attempt"] >= 1
               and row["prediction"] == row["answer"] == extract_final(row["agent_output"])
@@ -186,10 +200,12 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
               and row["official_correct"] is official_correct(row["judge_answer"])
               and row["correct"] is parse_judgment(row["judge_answer"]), f"Invalid prediction: {method}/{qid}")
     metrics = summarize(rows)
+    # 用已核验预测复算准确率等指标，并同时对回方法级和运行级汇总。
     complete = {**metrics, "complete": True, "expected_questions": len(test)}
     check(read(folder / "metrics.json") == complete and read(run / "benchmark-summary.json") == {method: complete},
           f"Archived metrics differ from recomputed metrics: {run}")
 
+    # 先核对尝试序列，再由调用逐阶段对回尝试。返回的索引可让配对阶段定位各自最终成功调用。
     attempts = audit_attempts(folder / "attempts.jsonl", indexed, method)
     calls = audit_generation(run / "generation-audit.jsonl", attempts, method, cfg["generation_config"])
     cost = {k: runtime[k] for k in ("gpu_name", "wall_seconds", "cpu_seconds", "gpu_hours",
@@ -205,6 +221,7 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
         cost["generation"][stage] = {"calls": len(by_stage), "seconds": sum(c["seconds"] for c in by_stage),
                                      **{k: sum(c["usage"][k] for c in by_stage) for k in USAGE}}
     cost["failed_attempts"] = sum(len(group) - 1 for group in attempts.values())
+    # 成功预测应有回答、判分各一次，其余实际生成计入重试。早期阶段缺失指标按下方中断规则记录。
     cost["retry_calls"] = len(calls) - len(rows) * len(STAGES)
     # 中断成本由已校验的预算收据补入。缺失的分阶段资源保留为空，已有数据另外记录。
     interrupted_files = ()
@@ -233,7 +250,7 @@ def audit_test(run, method, reference, freeze, frozen_at, signature, split, test
                                     "cost": cost, "raw_sha256": {name: digest(run / name) for name in raw_files}}
 
 
-# 用 dev 计划与汇总哈希确认冻结依据，再审计两份完整 test 运行，避免用 test 结果反向选型。
+# analyze 用冻结文件与 dev 证据核对比较条件，返回逐题与分组配对、资源和原始文件身份。
 def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_plan, evidence):
     freeze = read(freeze_path)
     reference, split = read(evidence / "provenance.json"), read(evidence / "split.json")
@@ -246,6 +263,7 @@ def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_pl
     check(len(dev) == reference["dev"] == 179 and len(test) == reference["test"] == 536
           and digest(evidence / "split.json") == reference["split_sha256"] == freeze["split_sha256"]
           and reference["benchmark_commit"] == freeze["benchmark_commit"], "Published benchmark or split mismatch")
+    # 内容哈希把已选方法绑定到同一份 dev 合并结果及选型规则。此处读取冻结结果，未从 test 重新选方法。
     check(digest(dev_comparison) == freeze["dev_comparison_sha256"]
           and digest(selection_plan) == freeze["selection_plan_sha256"], "Development comparison or selection plan hash mismatch")
     check(isinstance(freeze["selection_rule"], str) and freeze["selection_rule"].strip()
@@ -266,13 +284,15 @@ def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_pl
         check(left_runtime["embedding_weight_sha256"] == right_runtime["embedding_weight_sha256"] == embedding["weight_sha256"]
               and left_runtime["arguments"]["embedding_revision"] == embedding["revision"], "Frozen hybrid E5 identity differs")
 
-    # 在同题、同提问者、同参考答案上复核两侧提示哈希。回答提示对应检索上下文，判分提示对应回答。
+    # 方法各自可能重试不同次数，以下用双方各自最终的 attempt 找提示。
     questions = []
     for qid in sorted(test):
         a, b = left[qid], right[qid]
         check(all(a[k] == b[k] for k in ("question", "asking_user_id", "reference_answer")), f"Paired question metadata changed: {qid}")
         same_answer = a["answer"] == b["answer"]
         changed_context = a["retrieved_docs"] != b["retrieved_docs"]
+        # 有序上下文一致时，回答提示哈希应一致。题干和参考答案一致且回答相同时，判分提示哈希应一致。
+        # 两侧哈希比对检查归档对应关系，全程复核保存输出。
         for stage, same_input in (("answer", not changed_context), ("judge", same_answer)):
             a_hash = left_calls[qid, a["attempt"], stage]["prompt_sha256"]
             b_hash = right_calls[qid, b["attempt"], stage]["prompt_sha256"]
@@ -284,10 +304,11 @@ def analyze(selected_run, control_run, freeze_path, dev_comparison, selection_pl
                           "changed_context": changed_context, "same_answer": same_answer,
                           "truncated": {method: {stage: row[stage + "_finish_reason"] == "length" for stage in STAGES}
                                         for method, row in ((selected, a), (control, b))}})
-    # 用 gain/loss 计算净增和准确率差，只对不一致对做双侧精确 McNemar。
-    # 题目可共享历史对话，p 值应按题目层面的配对统计解读。
+    # 复用 dev 的 paired 统计。accuracy_delta 是净增除以 536 题，乘 100 为百分点。
     overall = paired(questions, selected, control)
     discordant = overall["gained"] + overall["lost"]
+    # 在无方向差异假设下，不一致对的 gain 数服从 Binomial(m, 0.5)，m = gain + loss。
+    # comb 加总较小方向的尾部计数，除以 2^m 再乘 2 得双侧 p（上限为 1）。共享对话限制题目级推断。
     tail = sum(math.comb(discordant, j) for j in range(min(overall["gained"], overall["lost"]) + 1))
     overall["accuracy_delta"] = overall["net"] / len(test)
     overall["mcnemar_exact_two_sided_p"] = min(1.0, 2 * tail / 2 ** discordant)

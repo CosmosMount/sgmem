@@ -33,16 +33,20 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
 
-# 同题对齐后，以 BM25 正确且 Dense 错误为 +1，反向为 −1。仅不一致对进入精确 McNemar 检验。
+# main 生成 comparison.json，verify 脚本复用本函数。输入是两个以题目键索引的正式判分字典。
 def paired_summary(left, right):
     ids = sorted(left)
     assert set(left) == set(right)
+    # 同题做 BM25 布尔值减 Dense 布尔值。+1、−1 分别代表仅 BM25、仅 Dense 答对，0 代表两者同对错。
     differences = np.array([int(left[k]['official_correct']) - int(right[k]['official_correct']) for k in ids])
     counts = Counter(differences.tolist())
+    # 精确 McNemar 只用不一致对。H0 下 X~Binomial(m, 0.5)，m 是两个方向的合计。
+    # p = min(1, 2 × P(X ≤ min(gain, loss)))。无不一致对时 p=1。
     discordant = counts[1] + counts[-1]
     p_value = min(1.0, 2 * sum(math.comb(discordant, j) for j in range(min(counts[1], counts[-1]) + 1))
                   / 2 ** discordant) if discordant else 1.0
-    # Paired question bootstrap; shared conversations may violate independent-question assumptions.
+    # 用固定种子的多项分布抽样，等价于对同题差值重抽样，取净差的 2.5% 和 97.5% 分位。
+    # 差值均值/重抽样均以全部题数为分母。共享对话会削弱题目独立假设。
     rng = np.random.default_rng(42)
     draws = rng.multinomial(len(ids), [counts[-1] / len(ids), counts[0] / len(ids), counts[1] / len(ids)], 20000)
     delta = (draws[:, 2] - draws[:, 0]) / len(ids)
@@ -153,13 +157,14 @@ def main():
         selected = {m: {k: r for k, r in rows.items() if name == 'all' or r['partition'] == name}
                     for m, rows in maps.items()}
         comparisons[name] = paired_summary(selected['bm25'], selected['dense'])
-    # 在 dev 中按领域和题型分格，每个有基线失败的格子用最小加盐 SHA256 固定选一道题。
-    # 每题对应两个方法，正式样本为 24 题、48 条运行记录，其中 38 条判错。
+    # Parts 1/2 使用不同分母。上面配对表有 all/dev/test，这里失败归因仅用 dev。
     cells = defaultdict(list)
     for k, row in maps['bm25'].items():
+        # 至少一个基线判错才入选。k 的前两项是领域和题型，用作配额格的键。
         if row['partition'] == 'dev' and not (row['official_correct'] and maps['dense'][k]['official_correct']):
             cells[k[:2]].append(k)
     salt = 'sgmem-part2-20261105'
+    # 每个非空格取加盐 SHA256 字典序最小的题。排序只取决于题目身份，且可由 verify 独立重取。
     sample_ids = [min(ids, key=lambda k: hashlib.sha256((salt + '|' + '|'.join(k)).encode()).hexdigest())
                   for _, ids in sorted(cells.items())]
     sample = {'selection': 'One development question with at least one failed method per nonempty domain/category cell, chosen by smallest salted SHA256.',
@@ -209,25 +214,27 @@ def main():
                 provenance['index_seconds'][r.name + '/' + method] = manifest.get('index_seconds_by_domain', {})
     assert call_ids == {(*key(r), r['method'], stage) for r in all_records for stage in ('answer', 'judge')}
     save(args.output / 'provenance.json', provenance)
-    # 标注应恰好覆盖样本中判错的记录，汇总分母同时保留全 dev 与已复核样本。
+    # 每道抽中题都保留两种方法的结果，但只标注判错的方法。正式样本为 24 题、48 条结果、38 条标注。
     if args.annotations:
         annotations = read_rows(args.annotations)
         selected_failures = {(r['domain'], r['category'], r['question_id'], r['method'])
                              for r in all_records if key(r) in sample_ids and not r['official_correct']}
+        # 题目键加方法构成标注身份。两侧集合相等要求无漏标、串方法或额外标注。
         assert selected_failures == {(r['domain'], r['category'], r['question_id'], r['method']) for r in annotations}
         assert all(r.get('annotator') and r.get('notes') and r.get('supporting_message_ids') for r in annotations)
         dev = [r for r in all_records if r['partition'] == 'dev']
+        # 传入全 dev 两种方法的结果来计算失败总数，标注子集再单独保留所抽题数和判错数。
         analysis = summarize_annotations(dev, annotations)
         analysis.pop('examples_with_notes')  # Full traces stay in the raw archive; annotations reference source IDs.
         analysis.update(sample_questions=len(sample_ids), sample_records=2 * len(sample_ids),
                         sample_failed_records=len(selected_failures), annotation_provenance='AI-assisted source review; not human gold labels')
         save(args.output / 'failure-analysis.json', analysis)
-        # 用支持消息 ID 追到固定数据源，沿双向回复边测可达性，分别统计 top-10、一跳与二跳。
-        # 扩展图仅供事后诊断，无最终 top-10 截断或 QA 复跑。
+        # source-references 保存原消息，metadata-diagnostics 保存以已检索前十为起点的回复图诊断。
         evidence, diagnostics = {}, []
         for domain in sorted({r['domain'] for r in annotations}):
             messages = load_messages(ROOT / f'external/GroupMemBench/data/final/{domain}/synthetic_domain_channels_rolevariants_{domain}.json')
             by_id = {m['id']: m for m in messages}
+            # 回复的父子两个方向都建边，支持从子回复找上文，也可从父消息找下游回复。
             adjacent = defaultdict(set)
             for m in messages:
                 if m['reply_to']:
@@ -237,13 +244,17 @@ def main():
             for a in [a for a in annotations if a['domain'] == domain]:
                 for mid in a['supporting_message_ids']:
                     assert mid in by_id
+                    # 同一个消息 ID 可能出现在不同领域。按 (领域, 消息 ID) 去重并保留来源。
                     evidence[(domain, mid)] = {'domain': domain, **by_id[mid]}
+                # 目标 ID 是支持来源中的正向子集。只有提供目标 ID 的失败记录进入可达性分母。
                 targets = set(a['target_message_ids'])
                 assert targets <= set(a['supporting_message_ids'])
                 if not targets:
                     continue  # Abstention/evaluation disputes have no positive answer-support target.
                 record = maps[a['method']][key(a)]
                 seeds = {x['message']['id'] for x in record['retrieval']}
+                # 集合并入邻居后保留种子，因此 top-10 ⊆ 一跳 ⊆ 二跳。与目标交集非空表示可达。
+                # 这是事后检查，扩展集合未重新排序，也未提交给 QA。
                 one_hop = seeds | {neighbor for mid in seeds for neighbor in adjacent[mid]}
                 two_hop = one_hop | {neighbor for mid in one_hop for neighbor in adjacent[mid]}
                 diagnostics.append({**{f: a[f] for f in ('domain', 'category', 'question_id', 'method', 'case_id')},

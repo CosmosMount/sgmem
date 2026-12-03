@@ -28,6 +28,7 @@ def question_file(benchmark: Path, domain: str, category: str) -> Path:
 
 def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: float) -> dict:
     """Deterministic question-level stratification; does not claim dialogue independence."""
+    # cli.split 的自定义划分入口；正式报告使用已经公布的 split.json，不在每轮实验重抽。
     if not 0 < dev_fraction < 1:
         raise ValueError("dev fraction must be between 0 and 1")
     # 按领域×题型分层抽题，使每个单元都同时有 dev 与 test。
@@ -43,6 +44,8 @@ def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: flo
             # 正式比较读取已发布 split，此函数用于创建新的自定义划分。
             ids = sorted(question["id"] for question in questions)
             rng.shuffle(ids)
+            # 把四舍五入后的 dev 题数限制在 [1, N-1]，两边至少各一题；上面已拒绝 N<2。
+            # 切片来自同一个打乱列表，前缀和后缀天然互斥且并集等于本格的全部题号。
             ndev = max(1, min(len(ids) - 1, round(len(ids) * dev_fraction)))
             for partition, selected in (("dev", ids[:ndev]), ("test", ids[ndev:])):
                 splits[partition].extend({"domain": domain, "category": category, "id": qid} for qid in selected)
@@ -50,6 +53,8 @@ def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: flo
 
 
 def split_keys(path: Path, partition: str) -> set[tuple[str, str, str]]:
+    # run 用返回的集合做选题与归属查询。先在 list 上比较数量，再转 set，
+    # 否则 set 会悄悄折叠重复项，无法发现划分文件中同题出现两次。
     # 显式检查重复和 dev/test 交集，后续用完整题目身份选题。
     data = json.loads(path.read_text(encoding="utf-8"))
     sets = {}
@@ -85,9 +90,13 @@ def write_json(path: Path, value: object) -> None:
 
 def _checkpoint(path: Path) -> list[dict]:
     """Recover only an incomplete final write, preserving the discarded bytes."""
+    # run(--resume) 的输入是 append-only attempts 日志；此函数只修复字节层面的末尾中断，
+    # 不负责判定题号/方法是否属于当前实验，语义身份由 run 随后验证。
     if not path.exists():
         return []
     raw = path.read_bytes()
+    # 保留每行换行符并累计“字节偏移”。UTF-8 中文字符不一定占一个字节，
+    # 因而不能用字符串字符数作为 truncate 的文件位置。
     lines = raw.splitlines(keepends=True)
     records = []
     offset = 0
@@ -106,6 +115,8 @@ def _checkpoint(path: Path) -> list[dict]:
             break
         offset += len(line)
     else:
+        # for-else 仅在所有行都成功解析时执行。最后一条完整 JSON 可能恰好还没写换行，
+        # 补上换行后，下一次追加不会把两条合法 JSON 粘在同一行。
         if raw and not raw.endswith(b'\n'):
             with path.open('ab') as handle:
                 handle.write(b'\n')
@@ -113,6 +124,9 @@ def _checkpoint(path: Path) -> list[dict]:
 
 
 def run(args, client_factory=None) -> Path:
+    # 上游：cli.main（HTTP）或 run_local_baselines.main（本地 DirectClient）。
+    # 下游：在线 build_retriever/retrieve 或离线 load_rankings，再统一 evaluate_question。
+    # 返回输出目录 Path；模型答案本身持久化在 predictions.jsonl，不作为函数返回值传递。
     # 1. 先确定完整预期题目集合，所有完成状态与分母都以 expected 为准。
     # client_factory 让 HTTP 客户端和本地 Transformers 共用这一评测流程。
     benchmark = Path(args.benchmark).resolve()
@@ -127,6 +141,7 @@ def run(args, client_factory=None) -> Path:
         raise ValueError("top-k, batch-size and limit must be positive")
     if selected is not None:
         allowed = {(domain, category) for domain in args.domains for category in args.categories}
+        # key=(domain,category,id)，key[:2] 是实验选择的格子；先限定格子，再验证题号存在。
         selected = {key for key in selected if key[:2] in allowed}
         if not selected:
             raise ValueError("No split questions match the selected domains and categories")
@@ -138,13 +153,17 @@ def run(args, client_factory=None) -> Path:
         available = {(domain, category, question["id"])
                      for (domain, category), questions in questions_by_cell.items() for question in questions}
         missing = selected - available
+        # 集合差能发现“题数看似正确，但具体题号不在语料中”；不能只检查两边长度。
         if missing:
             raise ValueError(f"Split contains {len(missing)} question IDs absent from benchmark")
 
+    # questions_by_cell 把加载与执行分开：同一格问题只读一次，下面的运行循环复用它。
     for (domain, category), questions in questions_by_cell.items():
         if selected is not None:
             questions = [q for q in questions if (domain, category, q['id']) in selected]
         questions_by_cell[domain, category] = questions[:args.limit] if args.limit is not None else questions
+    # expected 同时是完整题目字典、完成条件的集合和最终输出顺序。
+    # 小样本 limit 在每个领域×题型内应用，所以不是整个运行的全局题数上限。
     expected = {(d, c, q['id']): q for (d, c), qs in questions_by_cell.items() for q in qs}
     if not expected:
         raise ValueError('No questions selected')
@@ -164,6 +183,7 @@ def run(args, client_factory=None) -> Path:
     if args.split:
         fingerprints['split'] = hashlib.sha256(Path(args.split).read_bytes()).hexdigest()
     config = {key: value for key, value in vars(args).items() if key not in {'handler', 'resume'}}
+    # resume 是本次执行方式，handler 是分发对象，两者不定义实验条件；其余参数都纳入身份。
     config["benchmark"] = str(benchmark)
     manifest = {
         'schema_version': 2,
@@ -189,8 +209,11 @@ def run(args, client_factory=None) -> Path:
             # 原生上下文以 token 数限制，需用实际 QA tokenizer 算预算，
             # 因此 manifest 显式记录独立协议，top_k 置空。
             config['top_k'] = None
+            # manifest['config'] 引用同一个 config 字典；此赋值也更新清单中的上下文口径。
             manifest['context_protocol'] = context
         replay, provenance, context_sources = load_rankings(args.precomputed, args.method, benchmark, expected, args.top_k)
+        # replay[qid] = (已验证命中/记忆单元, 查询轨迹)；provenance 绑定导出文件，
+        # context_sources[domain] 保存权威原消息，用于稍后的 token 预算和来源核对。
         manifest['precomputed'] = provenance
         manifest['retrieval_timing'] = 'Precomputed ranking lookup, excluding upstream retrieval'
     index_times = {}
@@ -210,6 +233,8 @@ def run(args, client_factory=None) -> Path:
             if prior and prior['status'] == 'ok':
                 raise ValueError('Checkpoint repeats a completed question')
             # 保留最后一次失败尝试供重试；成功的题目只能出现一次。
+            # 同题先 error 再 ok 可覆盖内存中的旧记录；一旦已有 ok，再出现任何记录都拒绝。
+            # 磁盘 attempts 仍保留两次尝试，最终 predictions 才折叠为每题一个结果。
             records_by_id[qid] = record
         manifest = previous
     else:
@@ -219,6 +244,7 @@ def run(args, client_factory=None) -> Path:
     write_json(output / 'manifest.json', manifest)
     key = os.environ.get("SGMEM_API_KEY")
     client_factory = client_factory or LocalClient
+    # 两个客户端表示回答/判分两个职责；DirectClient 版本在外层闭包共享同一份模型权重。
     answer_client = client_factory(args.base_url, args.answer_model, timeout=args.timeout, api_key=key)
     judge_client = client_factory(args.base_url, args.judge_model or args.answer_model, timeout=args.timeout, api_key=key)
     started = time.perf_counter()
@@ -231,6 +257,7 @@ def run(args, client_factory=None) -> Path:
                 pending = {qid for qid in expected if qid[0] == domain
                            and records_by_id.get(qid, {}).get('status') != 'ok'}
                 if not pending:
+                    # 该领域没有待跑题就连索引也不重建，恢复不会重复花费已完成领域的建库成本。
                     continue
                 # 每个领域建一次在线索引，供该领域各题复用。
                 # GroupMemBench 当前使用该领域全部公开历史，未另做逐题时间截断。
@@ -253,6 +280,8 @@ def run(args, client_factory=None) -> Path:
                         if partition_by_id:
                             record['partition'] = partition_by_id[qid]
                         record['attempt'] = records_by_id.get(qid, {}).get('attempt', 0) + 1
+                        # DirectClient.context 会写进 generation-audit 的 question 字段；
+                        # (题目键, method, attempt, stage) 因此可把一次模型调用关联回这条尝试。
                         for client in (answer_client, judge_client):
                             if hasattr(client, 'context'):
                                 client.context = {'domain': domain, 'category': category, 'question_id': q['id'],
@@ -269,8 +298,11 @@ def run(args, client_factory=None) -> Path:
                             record["retrieval_seconds"] = time.perf_counter() - retrieval_started
                             if context is None:
                                 record["retrieval"] = retrieved
+                                # K 条原消息主协议：evaluate_question 内部负责格式化命中。
                                 result = evaluate_question(q, retrieved, answer_client, judge_client, agent_system, judge_system)
                             else:
+                                # token 预算协议：先用实际回答 tokenizer 选证据前缀，
+                                # 再把已渲染 documents 交给同一个 evaluate_question，不二次格式化。
                                 documents, trace = select_units(
                                     q, retrieved, answer_client.tokenizer, agent_system, context['budget_tokens'],
                                     sources=context_sources[domain], raw=context['view'] == 'raw-budget',
@@ -280,11 +312,13 @@ def run(args, client_factory=None) -> Path:
                                 result = evaluate_question(q, [], answer_client, judge_client, agent_system, judge_system,
                                                            documents=documents)
                             record.update(result)
+                            # prediction 是 Part 2 标注接口的字段名，answer 是 QA 返回的字段名。
                             record["prediction"] = result["answer"]
                             if context is not None:
                                 usage = result.get('answer_usage')
                                 if not isinstance(usage, dict) or usage.get('prompt_tokens') != trace['prompt_tokens']:
                                     raise ValueError('Rendered context token count differs from actual answer prompt usage')
+                            # 只有问答、判分和必要的预算核验都成功后，整题才标记 ok。
                             record["status"] = "ok"
                         # 失败也先落盘。judge 失败额外保存已产生的回答，便于诊断
                         # “召回不足、回答错误、服务故障”分别发生在哪一层。
@@ -300,6 +334,8 @@ def run(args, client_factory=None) -> Path:
                         # attempts 包含失败重试史，最终 predictions 每道题只取最新记录。
                         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                         handle.flush()
+                        # flush 将 Python 缓冲交给系统，fsync 请求系统将文件内容刷盘；
+                        # 先完成持久化，再更新内存记录和 progress，降低中断造成进度虚报的风险。
                         os.fsync(handle.fileno())
                         records_by_id[qid] = record
                         write_json(output / 'progress.json', {
@@ -310,6 +346,7 @@ def run(args, client_factory=None) -> Path:
                         })
                         print(f"{domain}/{category}/{q['id']}: {record['status']} {record.get('judge_answer', '')}", flush=True)
                         if record['status'] == 'error':
+                            # 已经保存失败记录后停止本轮；修复原因再 --resume，避免持续制造同类错误。
                             raise RuntimeError(f'Model call failed for {qid}; fix the cause, then resume')
                 if replay is None:
                     del retriever
@@ -317,6 +354,8 @@ def run(args, client_factory=None) -> Path:
         # 6. 正常结束与异常结束都保存已有结果；完成条件同时检查覆盖率与 status。
         # 有 metrics 文件不等于任务完成，还需检查 complete 和 expected_questions。
         records = [records_by_id[qid] for qid in expected if qid in records_by_id]
+        # expected 的键序保证恢复前后输出排列一致；不能只以“已记录行数”等于题数判完成，
+        # 还要求所有最后尝试均 ok。即使中途抛异常，也保留已完成与失败的现有记录。
         manifest['status'] = 'complete' if len(records) == len(expected) and all(r['status'] == 'ok' for r in records) else 'incomplete'
         manifest['index_seconds_by_domain'] = index_times
         manifest['wall_seconds'] = manifest.get('wall_seconds', 0) + time.perf_counter() - started
@@ -325,6 +364,8 @@ def run(args, client_factory=None) -> Path:
         temporary.write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records), encoding='utf-8')
         temporary.replace(output / 'predictions.jsonl')
         metrics = summarize(records)
+        # summarize 的分母是已记录条数；expected_questions/complete 额外揭示缺题。
+        # 只有 complete=True 的全覆盖结果才适合报告整份 benchmark 的准确率。
         metrics['expected_questions'] = len(expected)
         metrics['complete'] = manifest['status'] == 'complete'
         write_json(output / 'metrics.json', metrics)

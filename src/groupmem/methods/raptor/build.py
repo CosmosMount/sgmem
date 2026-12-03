@@ -94,6 +94,7 @@ def _versions():
 
 
 def build(args):
+    # main 传入单域消息包、上游源码和本地模型目录。产出可加载的树 NPZ、建库清单和逐次摘要收据。
     from filelock import FileLock
 
     config = raptor.RaptorConfig(summary_workers=getattr(args, "summary_workers", 1))
@@ -112,9 +113,12 @@ def build(args):
     # 每个输出路径只允许一个构建进程。树缓存、清单与摘要收据成组保留，失败后另选输出。
     with FileLock(str(output) + ".lock", timeout=0):
         for path in (output, manifest_path, receipts_path):
+            # lexists 连失效符号链接也会识别，避免把同名构建产物或收据覆盖掉。
             if os.path.lexists(path):
                 raise FileExistsError(f"RAPTOR output already exists: {path}")
         started = perf_counter()
+        # 摘要预算依赖 tokenizer，节点相似度依赖 E5 权重。把两套文件摘要都写入树的 provenance，
+        # 供 retrieve_memories.py 载入时与本地配置核对。
         provenance = {
             "embedding_revision": E5_REVISION, "embedding_path": str(embedding),
             "embedding_files_sha256": _model_files(embedding, weights=True),
@@ -153,6 +157,7 @@ def build(args):
             with receipts_path.open("x", encoding="utf-8", newline="\n") as receipts:
                 # 调用编号和收据写入用锁保护。每个摘要请求使用独立客户端，保存截断和失败原响应。
                 def summarize(context, max_tokens):
+                    # 上游每簇调用一次。调用编号在发请求前分配，并发时收据可按完成顺序写出。
                     nonlocal calls, retries
                     call_start = perf_counter()
                     with receipts_lock:
@@ -172,6 +177,7 @@ def build(args):
                         row["seconds"] = perf_counter() - call_start
                         with receipts_lock:
                             truncated = getattr(client, "truncated_response", None)
+                            # 同一次调用最多携带一份截断响应。retries 记触发该重试路径的簇数。
                             if truncated is not None:
                                 retries += 1
                                 row["truncated_response"] = truncated
@@ -186,6 +192,7 @@ def build(args):
             if not any(layer > 0 for layer in layers):
                 raise ValueError("RAPTOR build did not produce a summary layer")
             tree.save(output)
+            # 检索器校验和原子写盘成功后才标记 complete，失败清单仍保留已写的摘要证据。
             manifest.update(status="complete", nodes_by_layer=dict(layers), source_sha256=tree.source_sha256,
                             tree_sha256=_digest(output), summary_calls_sha256=_digest(receipts_path))
         except BaseException as exc:

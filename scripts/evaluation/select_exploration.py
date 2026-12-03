@@ -35,6 +35,7 @@ def reply_rankings(path, method, baseline, freeze):
     return ranks
 
 
+# main 提供完整 dev QA 比较、逐题检索探针、预定计划和基线归档。返回供 test 审计读取的冻结字典。
 def select(comparison_path, probe_path, plan_path, evidence):
     report, probe, plan = (read(path) for path in (comparison_path, probe_path, plan_path))
     split_path = evidence / "split.json"
@@ -54,10 +55,12 @@ def select(comparison_path, probe_path, plan_path, evidence):
               "split_sha256": digest(split_path), "dev_comparison_sha256": digest(comparison_path),
               "selection_plan_sha256": digest(plan_path), "selection_rule": plan["selection"],
               "retrieval_probe_sha256": digest(probe_path)}
+    # 探针须来自干净的项目源码，并使用固定基准、划分和方法矩阵。后面逐方法核对探针哈希。
     check(probe["project_git"]["status"] == "" and probe["benchmark_commit"] == freeze["benchmark_commit"]
           and probe["split_sha256"] == freeze["split_sha256"] == reference["split_sha256"]
           and probe["dev_questions"] == len(dev) and probe["top_k"] == 10
           and set(probe["methods"]) == set(STRUCTURED_METHODS), "Retrieval probe inputs or provenance changed")
+    # 从计划指定的 Git 提交取源码签名。探针和 QA 可来自不同提交，但实际实现签名须一致。
     signature = implementation_signature(ROOT, source)
     for commit in {probe["project_git"]["commit"], *(run["project_commit"] for run in report["runs"].values())}:
         check_signature(commit, source, signature)
@@ -67,14 +70,15 @@ def select(comparison_path, probe_path, plan_path, evidence):
 
     probe_rows = index_rows(probe["questions"], dev, "retrieval probe")
     baseline = index_rows(bm25_dev_rows(evidence / "outcomes.jsonl"), dev, "archived BM25 dev")
+    # 只按题目汇集已复核的 BM25 dev 结构性失败（F1–F6）的正向目标 ID。
+    # 这些 ID 在检索完成后用于计算并列指标，查询只用公开输入。
     targets = {}
     for row in bm25_dev_rows(evidence / "failure-annotations.jsonl"):
         if row["primary_failure_type"] in {"F1", "F2", "F3", "F4", "F5", "F6"} and row["target_message_ids"]:
             check(key(row) in dev, "Failure annotation references a question outside dev")
             targets.setdefault(key(row), set()).update(row["target_message_ids"])
 
-    # 用 dev 正确题数优先，若并列再比有证据的修复数、实测 QA GPU 时长和固定顺序。
-    # 有证据的修复要求 F1–F6 的有目标 BM25 失败题答对，且复核者标出的目标进入前十。
+    # 结构化元数据方法和两种回复方法可获选。BM25、Dense 与纯 hybrid 保留为对照。
     candidates = [m for m in plan["methods"] if m != "hybrid"] + list(REPLY_REPORTS)
     table = {}
     for method in candidates:
@@ -84,11 +88,14 @@ def select(comparison_path, probe_path, plan_path, evidence):
         else:
             qa = report["runs"][method]
             ranks = {qid: row["methods"][method]["final_ids"] for qid, row in probe_rows.items()}
+        # 逐题按键联接保存的 QA 判决与前十。检查 BM25 正误未被替换，同时检查 GPU 时间的有效性。
         questions = index_rows(qa["questions"], dev, f"{method} dev")
         hours = qa["cost"]["gpu_hours"]
         check(math.isfinite(hours) and hours > 0 and all(len(ids) == len(set(ids)) == 10 for ids in ranks.values())
               and all(questions[qid]["bm25"] is baseline[qid]["official_correct"] for qid in dev),
               f"Invalid cost, top-10 ranks or BM25 outcomes: {method}")
+        # grounded_repairs 按题计。BM25 错、候选答对、且候选前十命中任一复核目标，三者同时成立才计 1。
+        # 例如只命中目标但仍答错，或答对但目标未入前十，均不给 grounded_repairs 加 1。
         repairs = sum(not questions[qid]["bm25"] and questions[qid][method] and bool(ids.intersection(ranks[qid]))
                       for qid, ids in targets.items())
         table[method] = {"correct": report["metrics"][method]["overall"]["correct"],
@@ -96,6 +103,7 @@ def select(comparison_path, probe_path, plan_path, evidence):
 
     def order(method):
         item = table[method]
+        # 取最小元组，负号使更多正确题、更多有证据修复优先，时长越小越优先。全相等时 min 保留候选顺序。
         return -item["correct"], -item["grounded_repairs"], item["gpu_hours"]
 
     # 选中 hybrid-meta 时配 hybrid 做元数据消融，其余候选配 BM25。锁定后才进入 test。
@@ -108,6 +116,7 @@ def select(comparison_path, probe_path, plan_path, evidence):
                                  "reason": f"{selected} ranked first by official dev correctness ({result['correct']}/{len(dev)}), "
                                            f"grounded repairs ({result['grounded_repairs']}), measured QA GPU-hours "
                                            f"({result['gpu_hours']:.6f}) and the fixed method order."})
+    # 与冻结 test 共用 audit_development，复核完整矩阵和冻结记录引用的 dev 分数后写 UTC 时间。
     audit_development(report, freeze, evidence, dev)
     freeze["frozen_at_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     return freeze
