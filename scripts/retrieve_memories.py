@@ -1,4 +1,5 @@
 """Load a built memory index and export rankings for one GroupMemBench domain."""
+# Part 3 检索入口。对完成的索引和公开问题导出逐题排名，供共用 QA/判分流程读取。
 
 import argparse
 import hashlib
@@ -51,6 +52,8 @@ def _model_files(path, *, weights):
 
 def _prune_synonyms(graph, threshold):
     """Raise the cutoff of an in-memory, source-aware HippoRAG graph."""
+    # 同一图边可能同时承载同义、关系和包含证据。只删同义边或移除其同义贡献，
+    # 保留有来源支持的关系与包含边，避免阈值消融同时改变其他证据。
     if "hipporag_edge_schema" not in graph.attributes() or graph["hipporag_edge_schema"] != 1:
         raise ValueError("Synonym replay requires the pinned source-aware graph")
     removed, mixed = [], 0
@@ -76,6 +79,7 @@ def _prune_synonyms(graph, threshold):
 
 
 def load_retriever(args, sources):
+    # 每个分支返回适配器、索引身份和模型身份，随导出清单保留可追溯配置。
     domain = next(iter(sources))[0]
     messages = [dict(message) for message in sources.values()]
     index = args.index.resolve(strict=True) if args.index is not None else None
@@ -85,6 +89,7 @@ def load_retriever(args, sources):
         from groupmem.methods.lightmem.index import LightMemIndex
 
         state, checksum = _manifest(index / "manifest.json")
+        # pre/post 比较来自同一个建库流程保存的两个快照，直接对同域原消息包复核。
         stage = "pre" if args.method == "lightmem-pre" else "post"
         retriever = LightMemIndex.load(index, domain, stage=stage, device="cpu")
         if retriever.messages != {message["id"]: message for message in messages}:
@@ -102,6 +107,7 @@ def load_retriever(args, sources):
                 settings[key] = str(value)
         if settings["embedding_device"] != "cpu":
             raise ValueError("Rank export requires a HippoRAG index configured with CPU embeddings")
+        # DPR 读取同一索引的 passage 向量，关闭图传播。阈值消融在内存中重放图。
         dense_only = args.method == "hipporag2-dpr"
         if dense_only:
             settings["dense_only"] = True
@@ -112,6 +118,7 @@ def load_retriever(args, sources):
         provenance = {**origin, "manifest_sha256": checksum, "identity": state["identity"],
                       "retrieval": "dpr" if dense_only else "graph"}
         if threshold is not None:
+            # 显式阻止未命中缓存的识别请求，确保阈值比较沿用初次公开查询的识别结果。
             def require_cached_recognition(*args, **kwargs):
                 raise RuntimeError("Export the original graph rankings before replaying the synonym cutoff")
 
@@ -124,6 +131,7 @@ def load_retriever(args, sources):
                 raise
         return retriever, provenance, {}
 
+    # Dense X 与 RAPTOR 从本地加载冻结 E5。revision 和权重摘要共同防止比较器漂移。
     path = _local_model(args.embedding_path, args.embedding_revision, "E5")
     embedding_files = _model_files(path, weights=True)
     if args.embedding_revision != E5_REVISION or embedding_files.get("model.safetensors") != E5_WEIGHTS:
@@ -134,6 +142,7 @@ def load_retriever(args, sources):
         from sentence_transformers import SentenceTransformer
 
         if args.method == "densex-sentences":
+            # 确定性切句控制只改变命题源，继续复用同一 E5 与父消息分数聚合。
             local_records = sentence_records(messages)
             origin = {"units": "deterministic_sentences", "unit_count": sum(len(r["units"]) for r in local_records),
                       "model_extraction_calls": 0}
@@ -155,6 +164,7 @@ def load_retriever(args, sources):
     tokenizer_files = _model_files(tokenizer_path, weights=False)
     if "tokenizer.json" not in tokenizer_files:
         raise ValueError(f"No Qwen fast tokenizer found: {tokenizer_path}")
+    # RAPTOR 叶子切分和向量依赖建库时精确的 tokenizer 与 E5 文件。
     tree = RaptorTree.load(index)
     for name, value in (("embedding_revision", args.embedding_revision), ("tokenizer_revision", args.tokenizer_revision),
                         ("embedding_files_sha256", embedding_files), ("tokenizer_files_sha256", tokenizer_files)):
@@ -165,6 +175,7 @@ def load_retriever(args, sources):
     tokenizer = AutoTokenizer.from_pretrained(str(tokenizer_path), local_files_only=True, use_fast=True)
     models["tokenizer"] = {"path": str(tokenizer_path), "revision": args.tokenizer_revision,
                            "files_sha256": tokenizer_files}
+    # leaf-only 复用完整树的叶子及其向量，隔离多层摘要参与检索的影响。
     leaf_only = args.method == "raptor-leaf"
     retriever = RaptorRetriever(messages, tree, encoder, tokenizer, leaf_only=leaf_only)
     return retriever, {**origin, "sha256": _digest(index), "provenance": tree.provenance, "leaf_only": leaf_only}, models
@@ -196,6 +207,7 @@ def main():
         parser.error("--index is required for all methods except densex-sentences")
     if args.output.exists():
         parser.error(f"Output already exists: {args.output}")
+    # 全量验证字段后，按消息领域选题。检索只接收公开问题正文和可选的询问者。
     message_rows, messages_sha = _rows(args.messages)
     question_rows, questions_sha = _rows(args.questions)
     sources = public_sources(message_rows)

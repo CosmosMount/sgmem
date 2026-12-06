@@ -1,4 +1,5 @@
 """Build and audit a full RAPTOR tree for one public GroupMemBench domain."""
+# Part 3 RAPTOR 建库入口。生成分层节点与向量，并记录摘要调用和模型、语料、上游版本。
 
 import argparse
 from collections import Counter
@@ -41,6 +42,8 @@ def _git(upstream, *args):
 
 def verify_upstream(upstream):
     """Compare the importable sources to the exact patched pinned tree."""
+    # 在临时目录由固定提交和仓库补丁重建预期源码，再核对实际导入目录的文件清单及内容。
+    # 此处只比对上游工作区，允许不同的 CRLF/LF 换行。
     if _git(upstream, "rev-parse", "HEAD").decode().strip() != raptor.UPSTREAM_COMMIT:
         raise ValueError(f"Use RAPTOR checkout {raptor.UPSTREAM_COMMIT}")
     names = _git(upstream, "ls-tree", "-r", "--name-only", "HEAD", "--", "raptor").decode().splitlines()
@@ -91,6 +94,7 @@ def _versions():
 
 
 def build(args):
+    # main 传入单域消息包、上游源码和本地模型目录。产出可加载的树 NPZ、建库清单和逐次摘要收据。
     from filelock import FileLock
 
     config = raptor.RaptorConfig(summary_workers=getattr(args, "summary_workers", 1))
@@ -106,11 +110,15 @@ def build(args):
     manifest_path = output.with_suffix(".manifest.json")
     receipts_path = output.with_suffix(".summary-calls.jsonl")
     output.parent.mkdir(parents=True, exist_ok=True)
+    # 每个输出路径只允许一个构建进程。树缓存、清单与摘要收据成组保留，失败后另选输出。
     with FileLock(str(output) + ".lock", timeout=0):
         for path in (output, manifest_path, receipts_path):
+            # lexists 连失效符号链接也会识别，避免把同名构建产物或收据覆盖掉。
             if os.path.lexists(path):
                 raise FileExistsError(f"RAPTOR output already exists: {path}")
         started = perf_counter()
+        # 摘要预算依赖 tokenizer，节点相似度依赖 E5 权重。把两套文件摘要都写入树的 provenance，
+        # 供 retrieve_memories.py 载入时与本地配置核对。
         provenance = {
             "embedding_revision": E5_REVISION, "embedding_path": str(embedding),
             "embedding_files_sha256": _model_files(embedding, weights=True),
@@ -141,12 +149,15 @@ def build(args):
             from sentence_transformers import SentenceTransformer
             from transformers import AutoTokenizer
 
+            # 文件校验通过后检查实际导入路径，防止 Python 使用环境中已安装的另一份 RAPTOR。
             if Path(official.__file__).resolve() != upstream / "raptor" / "__init__.py":
                 raise ValueError("Python imported RAPTOR outside the verified source checkout")
             tokenizer = AutoTokenizer.from_pretrained(str(tokenizer_path), local_files_only=True, use_fast=True)
             encoder = SentenceTransformer(str(embedding), device="cpu", local_files_only=True)
             with receipts_path.open("x", encoding="utf-8", newline="\n") as receipts:
+                # 调用编号和收据写入用锁保护。每个摘要请求使用独立客户端，保存截断和失败原响应。
                 def summarize(context, max_tokens):
+                    # 上游每簇调用一次。调用编号在发请求前分配，并发时收据可按完成顺序写出。
                     nonlocal calls, retries
                     call_start = perf_counter()
                     with receipts_lock:
@@ -166,6 +177,7 @@ def build(args):
                         row["seconds"] = perf_counter() - call_start
                         with receipts_lock:
                             truncated = getattr(client, "truncated_response", None)
+                            # 同一次调用最多携带一份截断响应。retries 记触发该重试路径的簇数。
                             if truncated is not None:
                                 retries += 1
                                 row["truncated_response"] = truncated
@@ -174,11 +186,13 @@ def build(args):
 
                 tree = raptor.build_raptor(messages, encoder, tokenizer, summarize,
                                            config=config, provenance=provenance)
+            # 用检索入口的约束核对树和叶子来源。该实验要求构建产物包含上层摘要。
             raptor.RaptorRetriever(messages, tree, encoder, tokenizer)
             layers = Counter(node.layer for node in tree.nodes)
             if not any(layer > 0 for layer in layers):
                 raise ValueError("RAPTOR build did not produce a summary layer")
             tree.save(output)
+            # 检索器校验和原子写盘成功后才标记 complete，失败清单仍保留已写的摘要证据。
             manifest.update(status="complete", nodes_by_layer=dict(layers), source_sha256=tree.source_sha256,
                             tree_sha256=_digest(output), summary_calls_sha256=_digest(receipts_path))
         except BaseException as exc:

@@ -1,3 +1,4 @@
+# Part 2 元数据机会诊断。从固定 dev 的公开问题和消息元数据提取可验证的范围线索。
 """Describe public query metadata on frozen dev questions; never run QA or rerank."""
 
 import argparse
@@ -21,6 +22,8 @@ def read_rows(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+# 先用消息中的群组、阶段、主题名建立领域目录，再匹配问题中的完整名称。
+# 只有匹配名称指向唯一群组时才输出范围提示，第一人称出现单独记录。
 def analyze(evidence, benchmark):
     split_path = evidence / "split.json"
     split = json.loads(split_path.read_text(encoding="utf-8"))
@@ -67,6 +70,7 @@ def analyze(evidence, benchmark):
             "all_target_speakers_equal_asker": all(by_id[mid]["speaker"] == question["asking_user_id"] for mid in targets),
         })
 
+    # 提示覆盖率的分母是所有 dev 问题。支持群组一致性只统计有正向支持的复核记录。
     question_rows = [questions[k] for k in sorted(questions)]
     return {
         "scope": "Descriptive dev-only metadata hints; no QA run, no changed retrieval, no accuracy claim.",
@@ -96,6 +100,7 @@ def analyze(evidence, benchmark):
     }
 
 
+# --benchmark 与 --evidence 提供数据和已保存基线，--output 新建诊断 JSON。摘要输出到终端。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", type=Path, default=ROOT / "external/GroupMemBench")

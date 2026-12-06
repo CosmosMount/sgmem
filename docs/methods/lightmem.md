@@ -39,6 +39,6 @@ v_x=\operatorname{normalize}\left(\frac{\sum_j n_jv_{x_j}}{\sum_j n_j}\right).
 查询全部群组事实，按分数回溯并去重原消息
 ```
 
-每组保存独立 NPZ，输出目录只允许一个建库进程。`--resume` 复用完成组及完整抽取检查点，不接着使用失败的半轮更新。`lightmem-pre` 读取 sleep 前快照；`lightmem-meta` 在 post 的相同原消息候选池内重排。
+每组保存独立 NPZ。运行约定是一个输出目录只由一个建库进程写入；新建目录会拒绝覆盖，完成组采用原子替换，但恢复入口没有进程间锁，不应对同一目录并发执行 `--resume`。恢复会复用完成组及完整抽取检查点，不接着使用失败的半轮更新。`lightmem-pre` 读取 sleep 前快照；`lightmem-meta` 在 post 的相同原消息候选池内重排。
 
 服务必须支持 JSON 对象、JSON schema、非 thinking、seed 和用量字段。生成到长度上限时最多一次有界重试；其他错误显式失败。该更新策略和来源投影是本地适配，不是论文原始模型配置的精确复现。sleep 可能合并不同事件或遗漏条件，来源可追溯并不能消除这些风险。

@@ -1,4 +1,5 @@
 """Build a source-traceable RAPTOR hierarchy from one visible conversation domain."""
+# Part 3 RAPTOR。固定上游负责分层递归，项目提供可回溯的叶子、受限摘要和原文投影。
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass
@@ -32,6 +33,7 @@ SUMMARY_RETRY_SYSTEM = SUMMARY_SYSTEM + (
 
 @dataclass(frozen=True)
 class RaptorConfig:
+    # 区分消息叶、摘要输出、簇的原生文本长度与分层上限，限制不同阶段的增长。
     leaf_tokens: int = 100
     summary_tokens: int = 256
     max_layers: int = 5
@@ -70,9 +72,11 @@ class LocalQwenSummarizer:
         self.truncated_response = None
 
     def __call__(self, context, max_tokens):
+        # build.py 的 summarize 回调传入簇拼接文本，返回实际摘要并记录有效用量和首个截断响应。
         self.last_usage = None
         self.last_response = None
         self.truncated_response = None
+        # 首次确认为长度截断时，用更短的目标重试一次。提示用量不符或再次截断直接失败。
         for system in (SUMMARY_SYSTEM, SUMMARY_RETRY_SYSTEM):
             self.last_response = None
             data, prompt_tokens = self._request(system, context, max_tokens)
@@ -81,6 +85,7 @@ class LocalQwenSummarizer:
             finish = choice.get("finish_reason")
             completion = usage.get("completion_tokens")
             message = choice["message"]
+            # 本地渲染的 prompt_tokens 必须与服务一致。只有合规的 length 且确实耗完额度时才重试。
             valid = (usage.get("prompt_tokens") == prompt_tokens and type(completion) is int
                      and 0 < completion <= max_tokens and not message.get("reasoning_content")
                      and not message.get("reasoning"))
@@ -95,6 +100,7 @@ class LocalQwenSummarizer:
                              f"completion={completion}/{max_tokens}")
 
     def _request(self, system, context, max_tokens):
+        # 生成服务的硬上限还须计入 chat 模板与预留的输出空间，与簇文本预算分别检查。
         messages = [{"role": "system", "content": system}, {"role": "user", "content": context}]
         prompt_tokens = len(self.tokenizer.apply_chat_template(
             messages, add_generation_prompt=True, tokenize=True, enable_thinking=False,
@@ -123,6 +129,7 @@ class _Tokens:
 
     def split(self, text, limit):
         """Split at original character boundaries without changing or omitting text."""
+        # 用 fast tokenizer 的字符偏移挑断点，再单独编码前缀核对长度，切片可以无损拼接。
         while len(self.encode(text)) > limit:
             offsets = self.tokenizer(text, add_special_tokens=False, truncation=False,
                                      return_offsets_mapping=True)["offset_mapping"]
@@ -132,11 +139,13 @@ class _Tokens:
             if cut is None:
                 raise ValueError("A message cannot be split at a valid token boundary")
             yield text[:cut]
+            # 保留切点处及之后的全部字符。读取端依原顺序无分隔符拼回规范正文。
             text = text[cut:]
         yield text
 
 
 def _embeddings(encoder, texts, batch_size):
+    # Qwen 与 E5 的分词不同。编码前检查 E5 的长度，防止隐式截断。
     tokenizer = getattr(encoder, "tokenizer", None)
     if tokenizer is not None:
         lengths = tokenizer(texts, truncation=False, return_length=True)["length"]
@@ -152,24 +161,32 @@ def _embeddings(encoder, texts, batch_size):
 
 def _partition(nodes, members, get_text, tokens, limit, dimension, threshold, depth=0):
     """Use official soft clustering, with a bounded split for oversized unsplittable clusters."""
+    # BoundedClustering 为上游构建器调用这里。输入是一层的节点，输出可直接拼接送摘要的节点组。
+    # 小样本绕过 UMAP/GMM。大样本交给上游做全局、局部软聚类，每个输入向量返回一个标签列表。
     if len(nodes) <= dimension + 1:
         groups = [nodes]
     else:
         embeddings = np.asarray([node.embeddings["e5"] for node in nodes])
         groups_by_label = defaultdict(list)
+        # 向量矩阵第 i 行对应 nodes[i]，按行配回原节点，避免用值相同的向量误判节点身份。
+        # 上游 GMM 将超过 threshold 的概率分量都视为归属，多个父节点因此可共享子节点。
+        # 固定补丁会为无分量过阈值的向量保留最大概率标签，避免把来源从索引中漏掉。
         for node, labels in zip(nodes, members(embeddings, dim=dimension, threshold=threshold), strict=True):
             if not len(labels):
                 raise ValueError("Official RAPTOR clustering lost a node; check the pinned patch")
             for label in labels:
                 groups_by_label[label].append(node)
+        # 按标签排序让下游父节点分配顺序固定。簇内保留输入顺序以稳定拼接文本。
         groups = [groups_by_label[label] for label in sorted(groups_by_label)]
     result = []
     for group in groups:
         if len(tokens.encode(get_text(group))) <= limit:
             result.append(group)
         elif dimension + 1 < len(group) < len(nodes) and depth < 5:
+            # 过长簇只有在严格缩小、仍可聚类且未碰递归上限时才继续聚类。
             result.extend(_partition(group, members, get_text, tokens, limit, dimension, threshold, depth + 1))
         else:
+            # 顺序打包保留每个节点。加入下一项超限就先提交当前组，单个节点超限则无法继续。
             current = []
             for node in group:
                 if len(tokens.encode(get_text([node]))) > limit:
@@ -183,6 +200,7 @@ def _partition(nodes, members, get_text, tokens, limit, dimension, threshold, de
 
 
 def _source_identity(messages):
+    # 构建和检索器用同一算法核对顺序及字段。JSON 按键排序只消除字段顺序差异，保留消息排列。
     sources = source_messages(messages)
     domains = {domain for domain, _ in sources}
     if len(domains) != 1:
@@ -209,6 +227,7 @@ class RaptorTree:
     vectors: np.ndarray
 
     def save(self, path):
+        # 将节点、子边和来源身份与向量写入同一个 NPZ，再替换目标，避免读取半个缓存。
         path = Path(path)
         header = {"schema": 1, "upstream": UPSTREAM_COMMIT, "domain": self.domain,
                   "source_sha256": self.source_sha256, "config": asdict(self.config),
@@ -231,6 +250,7 @@ class RaptorTree:
 
     @classmethod
     def load(cls, path):
+        # 检索入口从同一 NPZ 读回节点与向量。JSON 字节可直接还原节点，不执行 pickle 对象。
         with np.load(path, allow_pickle=False) as cache:
             manifest = json.loads(cache["manifest"].tobytes())
             vectors = cache["vectors"]
@@ -244,6 +264,7 @@ class RaptorTree:
 
 def build_raptor(messages, encoder, tokenizer, summarize, *, config=RaptorConfig(), provenance=None):
     """Use the pinned upstream cluster builder and provide SGMem-specific leaves and model hooks."""
+    # build.py 提供公开语料、E5、Qwen tokenizer 和记账的摘要函数，此处返回与原语料摘要绑定的 RaptorTree。
     messages = list(messages)
     domain, digest = _source_identity(messages)
     from raptor import BaseEmbeddingModel, BaseSummarizationModel, ClusterTreeBuilder, ClusterTreeConfig, Node
@@ -254,6 +275,7 @@ def build_raptor(messages, encoder, tokenizer, summarize, *, config=RaptorConfig
     embedding_lock = Lock()
 
     class E5Embedding(BaseEmbeddingModel):
+        # 摘要可能并发生成，共享 E5 的编码调用用锁串行处理。
         def create_embedding(self, text):
             with embedding_lock:
                 return _embeddings(encoder, ["passage: " + text], 64)[0]
@@ -282,14 +304,18 @@ def build_raptor(messages, encoder, tokenizer, summarize, *, config=RaptorConfig
         reduction_dimension=config.reduction_dimension, clustering_algorithm=BoundedClustering,
         threshold=config.threshold,
     ))
+    # fragments[i]=(消息 ID, 连续片段)，第 i 个叶节点和向量第 i 行共用该下标。
+    # 只有叶层可直接指向原消息。摘要节点保存子节点编号，可经多条路径回溯到相同叶子。
     fragments = [(message["id"], chunk) for message in messages
                  for chunk in tokens.split(_content(message), config.leaf_tokens)]
     vectors = _embeddings(encoder, ["passage: " + text for _, text in fragments], 64)
     leaves = {index: Node(text, index, set(), {"e5": vectors[index]})
               for index, (_, text) in enumerate(fragments)}
     all_nodes, layers = dict(leaves), {0: list(leaves.values())}
+    # 上游在已有节点后为父节点分配编号。补丁在簇数未严格减少时终止，不继续生成无收缩的新层。
     builder.construct_tree(leaves, all_nodes, layers, use_multithreading=config.summary_workers > 1,
                            max_workers=config.summary_workers)
+    # 按层与编号展平，配合从零连续的编号，让节点列表下标、向量行和 children 引用保持一致。
     nodes = [RaptorNode(node.text, layer, tuple(sorted(node.children)),
                         fragments[node.index][0] if layer == 0 else None)
              for layer, layer_nodes in sorted(layers.items()) for node in sorted(layer_nodes, key=lambda n: n.index)]
@@ -299,6 +325,7 @@ def build_raptor(messages, encoder, tokenizer, summarize, *, config=RaptorConfig
 
 class RaptorRetriever:
     def __init__(self, messages, tree, encoder, tokenizer, *, leaf_only=False, batch_size=64):
+        # 建库末尾与检索加载都走此入口，校验缓存绑定的消息包及节点关系，防止错误的来源投影。
         messages = list(messages)
         if _source_identity(messages) != (tree.domain, tree.source_sha256):
             raise ValueError("RAPTOR cache does not match the original source messages")
@@ -318,16 +345,19 @@ class RaptorRetriever:
             if node.layer == 0 and not node.children and isinstance(node.source_id, str):
                 self.leaves.append(index)
                 fragments[node.source_id].append(node.text)
+            # 父节点只能引用更小编号且恰好低一层的孩子。逆序扫描时一定先处理父节点，再处理孩子。
             elif (node.layer == 0 or node.source_id is not None or not node.children
                     or any(type(child) is not int or not 0 <= child < index
                            or tree.nodes[child].layer != node.layer - 1 for child in node.children)):
                 raise ValueError(f"Invalid RAPTOR children or source at node {index}")
+        # 按叶子下标回拼并比较整张 ID→正文映射，可发现缺失、额外来源、截断或片段次序错误。
         if {source: "".join(chunks) for source, chunks in fragments.items()} != {
             message["id"]: _content(message) for message in messages
         }:
             raise ValueError("RAPTOR leaf provenance does not reconstruct the source messages")
 
     def _scores(self, query, asking_user_id):
+        # 所有节点（叶子和摘要）都在同一个 E5 空间。N×d 矩阵乘 d 维查询向量得到 N 个原始余弦分数。
         query = f"{asking_user_id} {query}" if asking_user_id else query
         vector = _embeddings(self.encoder, ["query: " + query], self.batch_size)[0]
         if vector.size != self.tree.vectors.shape[1]:
@@ -338,6 +368,7 @@ class RaptorRetriever:
         return scores
 
     def _descendants(self, index):
+        # 原生结果用 DFS 从节点找来源。visited 防止沿多父路径重复遍历子树，sources 去重同一原消息的多个叶片。
         stack, visited, sources = [index], set(), set()
         while stack:
             child = stack.pop()
@@ -353,6 +384,7 @@ class RaptorRetriever:
 
     def retrieve_nodes(self, query, top_k, *, asking_user_id=None, max_context_tokens=3500):
         """Return native nodes, with None requesting candidates before context budgeting."""
+        # 原生通道直接返回节点分数和可回溯的后代来源。共用 QA 对照传 None 后再统一计预算。
         if top_k <= 0 or (max_context_tokens is not None and max_context_tokens <= 0):
             raise ValueError("Positive native RAPTOR top-k and token budget are required")
         scores = self._scores(query, asking_user_id)
@@ -371,22 +403,28 @@ class RaptorRetriever:
 
     def retrieve(self, query, top_k, *, asking_user_id=None):
         """Propagate summary similarities down the DAG and return unique original messages."""
+        # PairedMemoryRetriever 的主比较入口。输出基准消息及获胜摘要/叶片，供候选重排与问答定位。
         if top_k <= 0:
             raise ValueError("top_k must be positive")
         scores = self._scores(query, asking_user_id)
+        # best[i] 存当前最强证据的节点编号，初始指向自己。leaf_only 保留这个初始映射。
         best = list(range(len(scores)))
         if not self.leaf_only:
             for index in reversed(range(len(best))):
+                # 由于父编号大于子编号，处理 index 时已汇总其所有祖先的最高分。
                 winner = best[index]
                 for child in self.tree.nodes[index].children:
+                    # 传播原始获胜节点，方便回溯到真正贡献分数的层。分数相同时较小节点 ID 优先。
                     if (scores[winner], -winner) > (scores[best[child]], -best[child]):
                         best[child] = winner
+        # 同一原消息可能有多个叶片，依次比较传播分数、叶子直接分数与负叶子编号，取一个代表。
         evidence = {}
         for leaf in self.leaves:
             source = self.tree.nodes[leaf].source_id
             candidate = float(scores[best[leaf]]), float(scores[leaf]), -leaf
             if source not in evidence or candidate > evidence[source]:
                 evidence[source] = candidate
+        # 消息间只比较前两个分数。若两者都相同，稳定排序沿用原消息顺序，叶子编号只给消息内选证据。
         ranked = sorted(self.messages, key=lambda message: evidence[message["id"]][:2], reverse=True)[:top_k]
         hits = []
         for message in ranked:

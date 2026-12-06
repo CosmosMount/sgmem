@@ -1,3 +1,4 @@
+# Part 3 固定 dev 检索试验。重算排序和候选轨迹，并在排序完成后附加失败样本的支持证据。
 """Replay the fixed Part 3 retrieval matrix on dev; gold is attached only after retrieval."""
 
 import argparse
@@ -35,6 +36,7 @@ def explore(benchmark, evidence, methods, *, embedding_model=None, embedding_rev
     split_path = evidence / "split.json"
     dev = {k for k, part in partition_map(json.loads(split_path.read_text(encoding="utf-8"))).items() if part == "dev"}
     reference = json.loads((evidence / "provenance.json").read_text(encoding="utf-8"))
+    # Hybrid 使用已存在的本地 E5，核对 revision、配置和权重 SHA256，同时固定基准提交及题目划分。
     embedding_sha = None
     if any(m.startswith("hybrid") for m in methods):
         provenance = reference["protocol"]["model_provenance"]
@@ -72,6 +74,7 @@ def explore(benchmark, evidence, methods, *, embedding_model=None, embedding_rev
         questions = [q for category in sorted({k[1] for k in dev if k[0] == domain})
                      for q in load_questions(question_file(benchmark, domain, category), domain, category)
                      if row_key(q) in dev]
+        # 逐题核对 BM25 的 ID 与分数。检索接口只传题干和公开 asking_user_id。
         baseline = BM25Retriever(messages)
         for q in questions:
             qid = row_key(q)
@@ -90,6 +93,7 @@ def explore(benchmark, evidence, methods, *, embedding_model=None, embedding_rev
                 start = time.perf_counter()
                 hits, trace = retriever.retrieve_with_trace(q["question"], 10, asking_user_id=q["asking_user_id"])
                 timings[method]["retrieval_seconds"] += time.perf_counter() - start
+                # 记录候选列表、回复池、回复路径及最后十条，核对深度、去重与 Dense 对照一致性。
                 lists = trace["candidate_lists"]
                 ids = [h["message"]["id"] for h in hits]
                 if len(ids) != 10 or len(set(ids)) != 10:
@@ -116,6 +120,7 @@ def explore(benchmark, evidence, methods, *, embedding_model=None, embedding_rev
     targets = defaultdict(set)
     for row in annotations:
         targets[row_key(row)].update(row["target_message_ids"])
+    # 候选池命中解释召回，前十命中解释最终选择。支持统计使用有标注目标的 dev 题，仅反映诊断样本。
     bm25_targets = {row_key(r): set(r["target_message_ids"]) for r in annotations if r["method"] == "bm25"}
     stats = {m: Counter(order_changed=0, set_changed=0, support_in_pool=0, support_in_top10=0,
                         support_gained=0, support_lost=0, max_pool=0, bm25_failure_support_hits=0) for m in methods}
@@ -159,6 +164,8 @@ def explore(benchmark, evidence, methods, *, embedding_model=None, embedding_rev
     }
 
 
+# --benchmark 和 --evidence 提供固定输入。--methods 选矩阵子集，Hybrid 需本地模型、revision 和设备。
+# --output 写包含逐题轨迹的 JSON，终端仅显示汇总。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", type=Path, default=ROOT / "external/GroupMemBench")

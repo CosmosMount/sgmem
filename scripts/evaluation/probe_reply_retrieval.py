@@ -1,3 +1,4 @@
+# Part 3 有界回复检索诊断。固定 dev 上对照步数、槽位、查询门控及 E5 回复排序。
 """Evaluate bounded replies and their ablations on the published BM25 development questions."""
 
 import argparse
@@ -33,6 +34,7 @@ def probe(evidence, benchmark, e5_model=None):
     if any(set(rows) != dev for rows in saved.values()):
         raise ValueError("Both published methods must cover the frozen development set")
 
+    # E5 对照以同一回复候选池比较回复本身与回复加父消息。配置与已发布对照核验，权重哈希留档。
     encoder = None
     if e5_model is not None:
         from sentence_transformers import SentenceTransformer
@@ -52,6 +54,7 @@ def probe(evidence, benchmark, e5_model=None):
         retriever = BM25ReplyRetriever(messages, encoder)
         # Diagnose whether longer reply traversal could reach missed evidence.
         # Ignore the query gate and child cap here; retrieval still uses its original bounds.
+        # 三跳无约束可达性只用来定位漏召回，正式检索仍使用有界扩展规则。
         all_links = [[] for _ in messages]
         for child, parent in enumerate(retriever.parents):
             if parent is not None:
@@ -76,6 +79,7 @@ def probe(evidence, benchmark, e5_model=None):
                     frontier = {j for i in frontier for j in all_links[i]} - reached
                     reached = reached | frontier
                 three_hop_reach[qid] = set(old) | {messages[i]["id"] for i in reached}
+                # 保留 BM25 前八条，最终十条且候选池最多二十条，逐题记录新增、移除与回复路径。
                 results[qid] = {}
                 for name, options in variants.items():
                     hits, pool = retriever.expand(query, scores, base, **options)
@@ -106,6 +110,8 @@ def probe(evidence, benchmark, e5_model=None):
     # Evidence annotations enter only after selection. Compare all methods on the same reviewed questions.
     targets = {row_key(a): set(a["target_message_ids"]) for a in read_rows(evidence / "failure-annotations.jsonl")
                if a["partition"] == "dev" and a["method"] == "bm25" and a["target_message_ids"]}
+    # 对全 dev 计算前十集合变化。用同一批有支持消息的 BM25 失败题比较命中与得失。
+    # 候选可达、真正进入前十与后续回答修复是三项不同的观测。
     cases, summary = [], {}
     methods = ("bm25", "dense", *VARIANTS, *(E5_VARIANTS if e5_model is not None else ()))
     for name in methods:
@@ -157,6 +163,7 @@ def best_rank(ids, target):
     return next((rank for rank, mid in enumerate(ids, 1) if mid in target), None)
 
 
+# --benchmark、--evidence 指定基准与保存证据，--e5-model 可启用本地 CPU E5 对照，结果输出 JSON。
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", type=Path, default=ROOT / "external/GroupMemBench")

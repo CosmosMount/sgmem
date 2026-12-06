@@ -1,4 +1,5 @@
 """Run the pinned HippoRAG 2 retriever over one GroupMemBench domain."""
+# Part 3 HippoRAG 2。复用固定上游的图构建与 PPR，项目校验 OpenIE、识别输出和原消息回溯。
 
 import argparse
 import difflib
@@ -52,6 +53,7 @@ def _digest(path):
 
 
 def _verify_upstream(module):
+    # 优先核对已安装包的 VCS 来源，否则核对导入路径所在检出的提交与跟踪源码状态。
     # Support an installed VCS checkout or an unmodified source checkout on PYTHONPATH.
     try:
         distribution = metadata.distribution("hipporag")
@@ -78,6 +80,7 @@ def _verify_upstream(module):
 
 def _parse_filter(response):
     """Validate the official filter output field before candidate matching."""
+    # CheckedFilter.rerank 调用这里，按标记提取 fact_after_filter，再返回条目为三元组的列表。
     sections = {}
     current = None
     for line in response.splitlines():
@@ -95,6 +98,7 @@ def _parse_filter(response):
     try:
         value = json.loads(payload)
     except json.JSONDecodeError:
+        # 上游示例也可能产生 Python 字面量。literal_eval 只读字面值，后续仍校验 fact 的类型。
         value = ast.literal_eval(payload)
     triples = value.get("fact") if isinstance(value, dict) else None
     if not isinstance(triples, list) or not all(
@@ -103,10 +107,12 @@ def _parse_filter(response):
         for triple in triples
     ):
         raise ValueError("Recognition response must contain a fact list of three-string triples")
+    # 合法空列表让上游使用 Dense 回落。缺字段或坏结构在前面的分支报错。
     return triples
 
 
 def _openie_profile():
+    # NER 和关系抽取使用独立 schema 与数量上限。固定提示限制模型只从当前消息抽取。
     profile = {}
     for stage, field in (("ner", "named_entities"), ("triple_extraction", "triples")):
         limit = 64 if stage == "ner" else 32
@@ -153,17 +159,20 @@ def _validate_openie_json(stage, response):
             isinstance(triple, list) and len(triple) == 3
             and all(isinstance(item, str) for item in triple) for triple in values):
         raise ValueError("expected triples as a list of three-string arrays")
+    # 三字段类型必须合规。某字段仅有空白时筛掉该条，另存原始响应和数量用于抽查。
     usable = [triple for triple in values if all(item.strip() for item in triple)]
     return usable, len(values) - len(usable)
 
 
 def _entity_mentioned(entity, passage):
+    # 将大小写、标点差异规整后按完整词段查找。两侧加空格可避免短实体误命中长词内部。
     normalize = lambda value: " ".join(re.findall(r"\w+", value.casefold()))
     name = normalize(entity)
     return bool(name) and f" {name} " in f" {normalize(passage)} "
 
 
 def _guard_openie(engine):
+    # 上游 OpenIE 并发运行。首个坏结果保留阶段、chunk、原始响应和来源，后续工作共享该失败。
     failure = None
     failure_lock = Lock()
 
@@ -175,6 +184,7 @@ def _guard_openie(engine):
                 if failure is not None:
                     raise OpenIEError(failure)
             row = infer(chunk_key, *args, **kwargs)
+            # 上游任务已在运行时可能晚于首个错误返回。为每次响应核对 chunk ID 和 finish，再锁定最早记录的错误。
             response = getattr(row, "response", None)
             metadata = getattr(row, "metadata", None)
             try:
@@ -203,6 +213,7 @@ def _guard_openie(engine):
 
 
 def _engine(settings, cache_dir, identity, rebuild):
+    # HippoRAGMemory.build 在持有缓存锁时调用这里。返回适配后的上游引擎和构造入口所需的 Chunk 类型。
     import hipporag
     from hipporag.embedding_model import BaseEmbeddingModel
     from hipporag.information_extraction.openie_openai import OpenIE
@@ -221,6 +232,7 @@ def _engine(settings, cache_dir, identity, rebuild):
     trace_lock = Lock()
 
     class SchemaOpenIE(OpenIE):
+        # 扩充上游消息模板与结构化输出限制，抽取后将原始响应和缓存/用量信息传给校验层。
         def _extract(self, stage, max_tokens, **template_values):
             response, usage = "", {}
             try:
@@ -234,6 +246,7 @@ def _engine(settings, cache_dir, identity, rebuild):
                     frequency_penalty=profile["frequency_penalty"],
                 )
                 usage = dict(metadata, cache_hit=cache_hit)
+                # 先读取终止状态，再解释 JSON。即使截断结果碰巧可解析，校验包装层也会将其记为失败。
                 if usage.get("finish_reason") == "stop":
                     values, dropped = _validate_openie_json(stage, response)
                     if dropped:
@@ -244,6 +257,7 @@ def _engine(settings, cache_dir, identity, rebuild):
             return response, usage, []
 
         def ner(self, chunk_key, passage):
+            # 实体需在当前正文有大小写与标点归一化后的词段。未命中实体不进入下一阶段。
             response, usage, entities = self._extract("ner", self.ner_max_tokens, passage=passage)
             accepted = list(dict.fromkeys(entity for entity in entities if _entity_mentioned(entity, passage)))
             unmatched = list(dict.fromkeys(entity for entity in entities if not _entity_mentioned(entity, passage)))
@@ -255,6 +269,7 @@ def _engine(settings, cache_dir, identity, rebuild):
                                 unique_entities=accepted)
 
         def triple_extraction(self, chunk_key, passage, named_entities):
+            # 抽取正文加上已匹配的 NER 提示，每条保留原始输出。用 tuple 做键才能按完整三元组去重。
             response, usage, triples = self._extract(
                 "triple_extraction", self.triple_max_tokens, passage=passage,
                 named_entity_json=json.dumps({"named_entities": named_entities}),
@@ -269,6 +284,7 @@ def _engine(settings, cache_dir, identity, rebuild):
                                    triples=[list(triple) for triple in unique])
 
     class E5(BaseEmbeddingModel):
+        # 关系短语使用 query 前缀空间，文档块使用 passage 前缀。实际查询也加 query 前缀。
         query_instruction_mode = "shared"
         embedding_dim = 384
 
@@ -277,6 +293,7 @@ def _engine(settings, cache_dir, identity, rebuild):
             self.indexed_prefix = indexed_prefix
 
         def batch_encode(self, texts, *, instruction=None, norm=True):
+            # 输入 N 条文本返回 N×384 矩阵。存储路径用该实例的前缀，带 instruction 的查询路径用 query 前缀。
             if isinstance(texts, str):
                 texts = [texts]
             if not texts:
@@ -305,12 +322,14 @@ def _engine(settings, cache_dir, identity, rebuild):
             return response, usage, cache_hit
 
         def rerank(self, query, candidate_items, candidate_indices, len_after_rerank=None):
+            # 上游 fact linking 把候选内容和对应的全量索引下标传入。这里调用识别模型后返回原索引下标及事实。
             self.trace = {"candidate_triples": candidate_items, "remapped_triples": []}
             try:
                 fact_input = json.dumps({"fact": [list(item) for item in candidate_items]})
                 triples = _parse_filter(self.llm_call(query, fact_input))
                 self.trace["parsed_triples"] = triples
                 # Indexed triples are already normalized using this same upstream function.
+                # tuple(主语, 谓语, 宾语) 是查询键，值是 (上游下标, 原候选)，从而把模型输出接回图里的事实。
                 candidates = {
                     tuple(item): (index, item)
                     for index, item in zip(candidate_indices, candidate_items, strict=True)
@@ -320,6 +339,8 @@ def _engine(settings, cache_dir, identity, rebuild):
                     normalized = tuple(text_processing(triple))
                     if normalized not in candidates:
                         # The official filter maps paraphrased output back to a candidate.
+                        # 精确键找不到时比较候选序列的字符串形式，取最高字符串匹配。cutoff=0.0 也接受很弱的匹配，
+                        # 所以每次映射保存生成三元组、对应候选和相似度。图收到的仍是候选原件。
                         texts = [str(item) for item in candidate_items]
                         matched = difflib.get_close_matches(str(triple), texts, n=1, cutoff=0.0)[0]
                         normalized = tuple(candidate_items[texts.index(matched)])
@@ -327,10 +348,12 @@ def _engine(settings, cache_dir, identity, rebuild):
                             "generated": triple, "candidate": list(normalized),
                             "string_similarity": difflib.SequenceMatcher(None, matched, str(triple)).ratio(),
                         })
+                    # 去重用映射后的候选键，两个不同的模型表述映射到同一事实时只返回一次。
                     if normalized not in seen:
                         selected.append(candidates[normalized])
                         seen.add(normalized)
                 self.trace["all_selected_triples_projected"] = bool(triples) and len(self.trace["remapped_triples"]) == len(triples)
+                # 保留模型筛选后首次出现的顺序，再按上游要求取前缀。返回两列按位置对应的下标与事实。
                 selected = selected[:len_after_rerank]
                 return [index for index, _ in selected], [item for _, item in selected], {"confidence": None}
             except Exception as exc:
@@ -338,17 +361,23 @@ def _engine(settings, cache_dir, identity, rebuild):
 
     class TracedHippoRAG(hipporag.HippoRAG):
         def rerank_facts(self, query, query_fact_scores):
+            # 上游 retrieve 调用这里，传入查询与对应事实分数。super 负责挑候选并调用 CheckedFilter，
+            # 本地包装保留筛选前后轨迹，将识别失败与两种合法 Dense 回落区分开。
             self.rerank_filter.trace = {}
             indices, triples, trace = super().rerank_facts(query, query_fact_scores)
             if "error" in trace:
                 raise RecognitionError({**self.rerank_filter.trace, "mode": "error",
                                         "error": f"HippoRAG fact selection failed: {trace['error']}"})
+            # 有入选事实时走 PPR。空选择按筛选前是否有候选分别标记，便于追问退回 Dense 的原因。
             before = trace["facts_before_rerank"]
             mode = "ppr" if triples else "dense_valid_empty" if before else "dense_no_facts"
             self.recognition = {**self.rerank_filter.trace, "mode": mode,
                                 "candidate_triples": before, "selected_triples": triples}
             return indices, triples, trace
 
+    # 固定上游建立关系、包含和同义边，负责 PPR 的个性化重启分布、图迭代与 passage 取分。
+    # 识别选中的事实短语与加权 passage 信号参与重启分布 r。damping=0.5 对应一半沿图转移、
+    # 一半按 r 重启，具体归一化沿用上游。linking_top_k=5 控制事实链接，原消息 K 在外层展开后截取。
     config = BaseConfig(
         save_dir=str(cache_dir), openie_mode="online", llm_name=settings["llm_name"],
         llm_base_url=settings["llm_base_url"], openie_max_workers=settings["workers"],
@@ -397,7 +426,9 @@ class HippoRAGMemory:
 
         self.domain = next(iter(domains))
         self.messages = {message_id: dict(message) for (_, message_id), message in sources.items()}
+        # source_order 独立保存原消息全局位置，展开多个同分 passage 时用它统一排平局。
         self.source_order = {message_id: index for index, message_id in enumerate(self.messages)}
+        # 同正文可共享图 passage 和向量。保留全部原消息 ID 以便查回各自的说话者和群组。
         self.passages = {}
         for message_id, message in self.messages.items():
             body = _content(message)
@@ -417,6 +448,7 @@ class HippoRAGMemory:
         for message in self.messages.values():
             corpus.update((json.dumps(message, sort_keys=True, ensure_ascii=False) + "\n").encode())
         openie_profile = _openie_profile()
+        # 缓存身份绑定领域、原语料顺序、适配器字节、OpenIE 策略与本地模型。注释也影响文件指纹。
         self.identity = {
             "upstream_commit": UPSTREAM_COMMIT, "adapter_sha256": _digest(Path(__file__)),
             "openie_profile": openie_profile,
@@ -429,11 +461,14 @@ class HippoRAGMemory:
             },
         }
         self.engine = None
+        # DPR 与图检索共享缓存身份。dense_only 只选后续查询方法，不参与构建设置摘要。
         self.dense_only = dense_only
 
     def build(self, *, require_existing=False):
+        # CLI 可建库。retrieve_memories.py 传 require_existing=True，只重开完成且身份一致的索引。
         from filelock import FileLock
 
+        # 这个文件锁覆盖读取清单、建库或重开、校验及完成标记。后续检索在离开锁后执行。
         self.close()
         if not require_existing:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -449,16 +484,20 @@ class HippoRAGMemory:
             if previous is not None and (previous.get("identity") != self.identity
                                          or previous.get("status") not in {"building", "complete"}):
                 raise ValueError("HippoRAG cache identity changed; use a fresh index directory")
+            # 未完成目录只有通过同一 identity 校验才能重建。完成目录直接准备检索对象。
             complete = previous is not None and previous["status"] == "complete"
             if previous is None:
                 write_json(manifest_path, {"identity": self.identity, "status": "building"})
             identity = hashlib.sha256(json.dumps(self.identity, sort_keys=True).encode()).hexdigest()
+            # 外层清单用完整字典比对，内层引擎收到同一字典的摘要作为 index_identity。
             engine, chunk = _engine(self.settings, self.cache_dir, identity,
                                     rebuild=previous is not None and not complete)
             try:
                 if not complete:
+                    # 每种规范正文只生成一个 Chunk。原消息领域与有序 ID 列表一起传给上游并持久化。
                     engine.index([chunk(content=body, metadata={"domain": self.domain, "message_ids": list(ids)})
                                   for body, ids in self.passages.items()])
+                # 即使复用缓存，仍逐条核对图 passage 对应的领域与全部原消息 ID。
                 engine.prepare_retrieval_objects()
                 if len(engine.passage_node_keys) != len(self.passages):
                     raise ValueError("HippoRAG index passage count differs from the source corpus")
@@ -480,17 +519,20 @@ class HippoRAGMemory:
         return self
 
     def _check_sources(self, body, metadata):
+        # 建库读回和检索展开共用此检查。按正文查回预期的完整 ID 列表，要求领域及 ID 顺序都一致。
         ids = self.passages.get(body)
         if ids is None or metadata.get("domain") != self.domain or metadata.get("message_ids") != ids:
             raise ValueError("HippoRAG passage provenance differs from the source corpus")
         return ids
 
     def retrieve_with_trace(self, query, top_k, *, asking_user_id=None):
+        # PairedMemoryRetriever 调用此入口，得到原消息结果及识别和 passage 轨迹。
         if self.engine is None:
             raise RuntimeError("Build or reopen the HippoRAG index before retrieval")
         if type(top_k) is not int or top_k < 1:
             raise ValueError("top_k must be a positive integer")
         search_query = f"{asking_user_id} {query}" if asking_user_id else query
+        # depth 是唯一正文数，top_k 是原消息数。两者的计量单位不同，共用 index 的 DPR 只跳过图查询。
         depth = len(self.passages)
         retrieve = self.engine.retrieve_dpr if self.dense_only else self.engine.retrieve
         result = retrieve([search_query], num_to_retrieve=depth)[0]
@@ -502,6 +544,7 @@ class HippoRAGMemory:
             score = float(score)
             if not isfinite(score) or (trace_rows and score > trace_rows[-1]["score"]):
                 raise ValueError("HippoRAG passage ranking has invalid scores")
+            # 够 K 条后继续读边界同分 passage。下一条严格更低才停，避免遗漏原序更早的同分消息。
             if len(expanded) >= top_k and score < trace_rows[-1]["score"]:
                 break
             ids = self._check_sources(body, metadata)
@@ -509,13 +552,17 @@ class HippoRAGMemory:
                 raise ValueError("HippoRAG passage ranking repeats a passage")
             seen.add(body)
             trace_rows.append({"rank": rank, "score": score, "message_ids": list(ids)})
+            # 一条 passage 展开后，每个原 ID 继承该分数和 passage 名次，原始说话者等字段从 messages 查回。
             expanded.extend((message_id, score, rank) for message_id in ids)
         # All originals inherit their passage score. Source order breaks exact score ties.
+        # 教学假例：同分 passage A 的来源位置为 [0, 4]，B 的来源位置为 [1]，全局排序得到 0、1、4。
+        # 因此必须对 expanded 排序后再取 K，不能直接使用 passage 内的遍历顺序。
         expanded.sort(key=lambda row: (-row[1], self.source_order[row[0]]))
         hits = [{"message": self.messages[message_id], "score": score, "passage_rank": rank}
                 for message_id, score, rank in expanded[:top_k]]
         if len(hits) != min(top_k, len(self.messages)):
             raise ValueError("HippoRAG result did not supply enough original messages")
+        # 轨迹区分主动 DPR 消融、合法回退和图传播，逐题保留 passage 排名及候选事实。
         recognition = {"mode": "dense_control", "candidate_triples": [], "selected_triples": []} if self.dense_only else (
             self.engine.recognition)
         return hits, {"query": search_query, "passages": trace_rows, "passages_scored": depth,
@@ -536,6 +583,7 @@ def _read_rows(path):
 
 
 def main():
+    # 该模块 CLI 可单独输出诊断命中。供统一 QA 读取的正式排名由 retrieve_memories.py 导出。
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--messages", type=Path, required=True)
     parser.add_argument("--index", type=Path, required=True)

@@ -36,7 +36,9 @@ python scripts/evaluation/verify_part12_evidence.py --benchmark external/GroupMe
 python scripts/evaluation/replay_cases.py --list
 ```
 
-第一条复算仓库内基线表格与标注统计；第二条额外逐条核对固定基准源消息；第三条列出保存案例。`scripts/evaluation/` 还保留完整基线、回复、结构化 dev/test 的统计与冻结审计入口。历史源码指纹通过其原始 Git 提交读取，不要求当前文件路径等于旧布局。
+第一条复算仓库内基线表格与标注统计；第二条额外逐条核对固定基准源消息；第三条列出保存案例。`scripts/evaluation/` 还保留完整基线、回复、结构化 dev/test 的统计与冻结审计入口。
+
+`shards.implementation_signature` 能从原始 Git 提交读取 `src/sgmem` 或 `src/groupmem` 布局。当前 `analyze_reply_qa.py` 的后续比较仍固定访问 `src/groupmem/runner.py`，对旧布局原始运行会发生路径或键不匹配；调用它的 `analyze_exploration.py` 也受此限制。重审这些历史原始运行应切换到当时的审计版本，并提供完整日志。上面三条离线命令不经过这个比较入口，可用于面试中的归档核验。
 
 完整原始推理日志不全部纳入仓库。紧凑 JSON 足以复核其中保存的计数；重建提示或重新核对原始模型调用时，需要相应完整结果目录，不能将只有汇总值的核验称为模型复现。
 
