@@ -1,4 +1,4 @@
-# GroupMem：系统框架与接口
+# SGMem：系统框架与接口
 
 ## 总体流程
 
@@ -23,32 +23,40 @@ flowchart LR
 ## 目录职责
 
 ```text
-src/groupmem/
-  data.py                 GroupMemBench 消息与题目读取
-  text.py                 正文解码与词法分词
+src/sgmem/
+  cli.py                  HTTP QA 与标注命令
+  core/
+    constants.py            冻结模型及预算默认值
+    data.py                 GroupMemBench 消息、题目与路径约定
+    embeddings.py           E5 编码及无损切分
+    io.py                   工件读写、文件锁及来源校验
+    llm.py                  本地模型客户端和服务响应校验
+    prompts.py              原文格式与回答提示
+    query.py                公开元数据解析与排名融合
+    text.py                 正文解码、分词与查询格式
   methods/
-    __init__.py           在线检索方法选择与实例化
-    bm25/retriever.py      BM25
-    dense/retriever.py     E5 Dense
-    reply/retriever.py     有界回复扩展及父消息重排
-    structured/           元数据解析、RRF 与结构化消融
+    __init__.py           在线检索构建与离线索引加载
+    bm25.py               BM25
+    dense.py              E5 Dense
+    reply.py              有界回复扩展及父消息重排
+    structured.py         元数据召回与结构化消融
     densex/               命题抽取、索引、建库入口
-    raptor/               摘要树、建库入口、上游补丁
+    raptor/               项目内构建的递归摘要树
     lightmem/             分群记忆、sleep、上游补丁
     hipporag/             OpenIE、图检索适配
   memory/
-    sources.py            公开消息与查询字段校验
+    schema.py             公开消息、查询和原生记忆单元校验
     ranking.py            共用候选池、元数据配对、排名导出
     precomputed.py        预计算排名与原语料核对
     context.py            原生记忆和原文的 token 预算
-  qa.py                   提示、模型客户端、判分及汇总
-  runner.py               题目迭代、检查点和运行清单
-  shards.py               固定划分、分片与严格合并
-  analysis.py             失败分类及标注统计
-  cli.py                  HTTP QA 与标注命令
+  eval/
+    qa.py                 回答生成、判分及汇总
+    runner.py             题目迭代、检查点和运行清单
+    shards.py             固定划分、分片与严格合并
+    analysis.py           失败分类及标注统计
 ```
 
-各方法包含实际实现，不保留旧模块转发层。`scripts/run_local_baselines.py` 负责本地 Transformers QA；`prepare_memory_inputs.py` 和 `retrieve_memories.py` 分别导出公开输入与可供 QA 使用的排名。
+各离线方法通过 `build.py` 建库，通过 `retriever.py` 加载成品和检索。方法注册表用于排名导出。`scripts/run_local_baselines.py` 负责本地 Transformers QA；`prepare_memory_inputs.py` 和 `retrieve_memories.py` 分别导出公开输入与可供 QA 使用的排名。
 
 ## 数据契约
 
@@ -65,7 +73,7 @@ retriever.retrieve(question, top_k, asking_user_id=asker)
 
 `asking_user_id` 是公开查询信息，不自动代表目标人物。原消息是唯一权威元数据来源。结构化检索还提供 `retrieve_with_trace`，记录查询解析、各候选列表与回复路径。
 
-离线方法保留来源消息。排名目录包含完成清单和方法 JSONL；加载时核对题目、问题文本、提问者、来源 ID、原文和配置。原生记忆条件保留 `unit_id, text, source_ids`，使用独立上下文预算，不能混作十条原消息对照。
+离线方法保留来源消息。排名目录包含完成清单和方法 JSONL；加载时核对题目、问题文本、提问者、来源 ID、原文和配置。原生记忆接口 `retrieve_native(query, top_k, asking_user_id=asker)` 返回 `unit_id, text, score, source_ids`。独立预算对照按顺序测量完整 QA 提示，在首个超限单元处截取证据。
 
 ## 运行状态
 

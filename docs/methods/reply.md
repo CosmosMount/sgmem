@@ -1,6 +1,6 @@
 # 有界回复扩展
 
-实现：`src/groupmem/methods/reply/retriever.py`，类 `BM25ReplyRetriever`。
+实现：`src/sgmem/methods/reply.py`，类 `BM25ReplyRetriever`。
 
 ## 框架
 

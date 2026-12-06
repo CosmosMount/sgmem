@@ -26,4 +26,4 @@ s(m)=\frac{1}{60+r_{base}(m)}+
 
 没有有效匹配时保留基础排序和分数。有匹配时取融合后的前十条；同分依基础候选位置排序。基于阶段/主题的范围结合显式群组；显式人物优先于角色，不能由答案推断人物或群组。
 
-这里是固定候选池内重排。`hybrid-meta` 则添加全库元数据召回支路，两者并不相同。公共实现位于 `src/groupmem/memory/ranking.py` 的 `PairedMemoryRetriever`。
+这里是固定候选池内重排。`hybrid-meta` 则添加全库元数据召回支路，两者并不相同。公共实现位于 `src/sgmem/memory/ranking.py` 的 `PairedMemoryRetriever`。

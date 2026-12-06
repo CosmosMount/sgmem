@@ -1,6 +1,6 @@
 # E5 Dense
 
-实现：`src/groupmem/methods/dense/retriever.py`，类 `DenseRetriever`。
+实现：`src/sgmem/methods/dense.py`，类 `DenseRetriever`。
 
 ## 组成与公式
 

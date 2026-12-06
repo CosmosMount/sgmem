@@ -1,6 +1,6 @@
 # RAPTOR：递归摘要树
 
-实现：`src/groupmem/methods/raptor/index.py`；建库入口：`python -m groupmem.methods.raptor.build`；补丁：同目录 `upstream.patch`。
+实现：`src/sgmem/methods/raptor/retriever.py`；建库入口：`python -m sgmem.methods.raptor.build`。
 
 ## 框架
 
@@ -11,7 +11,7 @@
 查询 → 各层节点相似度 → 向叶子传播 → 唯一原消息
 ```
 
-使用固定上游的 `ClusterTreeBuilder`。叶子上限 100 个 Qwen tokens，摘要输出及节点上限 256 tokens，簇上下文上限 3,500 tokens，UMAP 维度 10，软归属阈值 0.1。消息内部切片可拼回原文，不跨消息合并叶子身份。
+在项目内实现固定 RAPTOR 参考提交的逐层树构建。叶子上限 100 个 Qwen tokens，摘要输出及节点上限 256 tokens，簇上下文上限 3,500 tokens，UMAP 维度 10，软归属阈值 0.1。消息内部切片可拼回原文，不跨消息合并叶子身份。
 
 ## 聚类与检索公式
 
@@ -34,7 +34,7 @@ S(m)=\max_{v:m\in descendants(v)}s_v.
 
 ## 实现步骤
 
-1. 校验源消息、模型版本和固定上游补丁。
+1. 校验源消息和固定模型版本，记录 RAPTOR 参考提交。
 2. 消息内切叶子，记录 ID 与 E5 向量。
 3. 对当前层做 UMAP/GMM，按簇生成摘要并保存字面子节点 ID。
 4. 超长簇在能缩减时递归聚类；不能缩减时按节点次序切成 token 有界组。

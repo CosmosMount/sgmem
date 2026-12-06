@@ -1,10 +1,10 @@
 # Part 1 / Part 2 / Part 3：中文代码面试导读
 
-本文对应队友整理后的 `groupmem` 框架，以 `main` 的 `6979ebe` 为注释基线。代码中的 `# Part 1/2/3` 和中文说明帮助定位实现；历史实验仍以结果记录中的原始提交和配置为准。
+本文对应队友整理后的 `sgmem` 框架，以 `main` 的 `6979ebe` 为注释基线。代码中的 `# Part 1/2/3` 和中文说明帮助定位实现；历史实验仍以结果记录中的原始提交和配置为准。
 
 ## 1. 老师实际考查什么
 
-依据仓库中的[评分细则](<requirements/AIAA4051_Project_Evaluation (1).pdf>)，code interview 是个人考核，100 分折合课程总成绩 12%。
+根据[课程评分细则归档](evidence/README.md#历史归档)，code interview 是个人考核，100 分折合课程总成绩 12%。
 
 | 项目 | 分数 | 应准备的具体能力 |
 |---|---:|---|
@@ -16,24 +16,24 @@
 | Comments and documentation | 10 | 注释解释算法与约束，能结合文档阅读实际代码 |
 | Configuration and experiment traceability | 10 | 找到模型、参数、源码、划分、调用日志与证据链 |
 
-前三项合计代码理解 60 分，后四项合计可读性 40 分。Topic 12 的 Part 1/2/3/4 权重是另一套项目任务划分，见[选题要求](<requirements/AIAA4051_26Fall_Final_Research_Projects (1).pdf>)。准备时，每位成员都应能讲通一条完整数据流，再深入自己负责的模块。
+前三项合计代码理解 60 分，后四项合计可读性 40 分。Topic 12 的 Part 1/2/3/4 权重见[课程选题要求归档](evidence/README.md#历史归档)。准备时，每位成员都应能讲通一条完整数据流，再深入自己负责的模块。
 
 ## 2. 按 Part 找代码
 
 | 部分 | 文件与关键函数 | 阅读目的 |
 |---|---|---|
-| Part 1：数据 | [`data.py`](../src/groupmem/data.py)：`load_messages`、`load_questions` | 原始群聊怎样变成统一消息和题目；哪些字段可供检索使用 |
-| Part 1：基线 | [`bm25/retriever.py`](../src/groupmem/methods/bm25/retriever.py)、[`dense/retriever.py`](../src/groupmem/methods/dense/retriever.py) | 正文索引、E5 前缀、分数和稳定 top-K |
-| Part 1/3：执行 | [`runner.py`](../src/groupmem/runner.py)：`run`；[`run_local_baselines.py`](../scripts/run_local_baselines.py)：`main`、`DirectClient` | 选题、检索、生成、检查点与结果落盘 |
-| Part 1/3：统一问答 | [`qa.py`](../src/groupmem/qa.py)：`evaluate_question`、`official_correct`、`summarize` | QA 与 judge 的输入边界、正式正确率和失败状态 |
-| Part 1/3：配置与分片 | [`cli.py`](../src/groupmem/cli.py)、[`shards.py`](../src/groupmem/shards.py) | HTTP 入口、冻结划分、多卡互斥分工和严格合并 |
-| Part 2：归因 | [`analysis.py`](../src/groupmem/analysis.py)：`build_annotation_template`、`summarize_annotations` | 标注模板、F1–F9 分类、支持消息与分母 |
-| Part 2：核验与诊断 | [`verify_part12_evidence.py`](../scripts/evaluation/verify_part12_evidence.py)、[`analyze_full_baselines.py`](../scripts/evaluation/analyze_full_baselines.py)、[`analyze_metadata_hints.py`](../scripts/evaluation/analyze_metadata_hints.py) | 已保存失败如何对应原文；元数据有哪些可用线索 |
-| Part 3：有界回复 | [`reply/retriever.py`](../src/groupmem/methods/reply/retriever.py)：`expand`、`retrieve` | 两跳父子回复、保留前缀、有限槽位和质量门槛 |
-| Part 3：主方案 | [`structured/query.py`](../src/groupmem/methods/structured/query.py)、[`structured/retriever.py`](../src/groupmem/methods/structured/retriever.py)：`query_plan`、`candidate_orders`、`reciprocal_rank_fusion` | 公开元数据怎样进入召回与排名，hybrid-meta 与 hybrid 的差别 |
-| Part 3：四个探索方向 | [`densex/`](../src/groupmem/methods/densex/)、[`lightmem/`](../src/groupmem/methods/lightmem/)、[`raptor/`](../src/groupmem/methods/raptor/)、[`hipporag/`](../src/groupmem/methods/hipporag/) | 命题、话题记忆、摘要层级、关联图怎样构建和回溯原文 |
-| Part 3：共用记忆接口 | [`memory/ranking.py`](../src/groupmem/memory/ranking.py)、[`precomputed.py`](../src/groupmem/memory/precomputed.py)、[`context.py`](../src/groupmem/memory/context.py) | 排名导出、来源核对、元数据配对和 token 预算 |
-| Part 3：选型与分析 | [`select_exploration.py`](../scripts/evaluation/select_exploration.py)、[`analyze_frozen_test.py`](../scripts/evaluation/analyze_frozen_test.py)、[`replay_cases.py`](../scripts/evaluation/replay_cases.py) | dev 选择、冻结依据、test 配对得失和案例回放 |
+| Part 1：数据 | [`data.py`](../src/sgmem/core/data.py)：`load_messages`、`load_questions` | 原始群聊怎样变成统一消息和题目；哪些字段可供检索使用 |
+| Part 1：基线 | [`bm25.py`](../src/sgmem/methods/bm25.py)、[`dense.py`](../src/sgmem/methods/dense.py) | 正文索引、E5 前缀、分数和稳定 top-K |
+| Part 1/3：执行 | [`runner.py`](../src/sgmem/eval/runner.py)：`run`；[`run_local_baselines.py`](../scripts/run_local_baselines.py)：`main`、`DirectClient` | 选题、检索、生成、检查点与结果落盘 |
+| Part 1/3：统一问答 | [`qa.py`](../src/sgmem/eval/qa.py)：`evaluate_question`、`official_correct`、`summarize` | QA 与 judge 的输入边界、正式正确率和失败状态 |
+| Part 1/3：配置与分片 | [`cli.py`](../src/sgmem/cli.py)、[`shards.py`](../src/sgmem/eval/shards.py) | HTTP 入口、冻结划分、多卡互斥分工和严格合并 |
+| Part 2：归因 | [`analysis.py`](../src/sgmem/eval/analysis.py)：`build_annotation_template`、`summarize_annotations` | 标注模板、F1–F9 分类、支持消息与分母 |
+| Part 2：核验与诊断 | [基线证据](evidence/baselines/README.md)、[公开元数据诊断](evidence/baselines/README.md#失败诊断) | 已保存失败如何对应原文；元数据有哪些可用线索 |
+| Part 3：有界回复 | [`reply.py`](../src/sgmem/methods/reply.py)：`expand`、`retrieve` | 两跳父子回复、保留前缀、有限槽位和质量门槛 |
+| Part 3：主方案 | [`query.py`](../src/sgmem/core/query.py)、[`structured.py`](../src/sgmem/methods/structured.py)：`query_plan`、`candidate_orders`、`reciprocal_rank_fusion` | 公开元数据怎样进入召回与排名，hybrid-meta 与 hybrid 的差别 |
+| Part 3：四个探索方向 | [`densex/`](../src/sgmem/methods/densex/)、[`lightmem/`](../src/sgmem/methods/lightmem/)、[`raptor/`](../src/sgmem/methods/raptor/)、[`hipporag/`](../src/sgmem/methods/hipporag/) | 命题、话题记忆、摘要层级、关联图怎样构建和回溯原文 |
+| Part 3：共用记忆接口 | [`memory/ranking.py`](../src/sgmem/memory/ranking.py)、[`precomputed.py`](../src/sgmem/memory/precomputed.py)、[`context.py`](../src/sgmem/memory/context.py) | 排名导出、来源核对、元数据配对和 token 预算 |
+| Part 3：选型与分析 | [冻结记录](evidence/runs.md#运行身份与冻结)、[test 配对比较](results.md#选型与配对证据)、[案例回放](evidence/report/case-demo.html) | dev 选择、冻结依据和 test 配对得失 |
 
 Part 2 读取 Part 1 的逐题结果；Part 3 继续使用 Part 1 的回答和评分代码。文件按功能组织，因此共用模块有多个 Part 标签。Part 4 是报告与展示，主要由 `docs/` 中的说明和结果支撑。
 
@@ -55,7 +55,7 @@ Part 2 读取 Part 1 的逐题结果；Part 3 继续使用 Part 1 的回答和�
 1. **消息与题目身份不同。** 消息是 `(domain, id)`；题目是 `(domain, category, id)`。题号字符串不能独自作为跨域唯一键。同一道题在两个方法下会产生两条结果。
 2. **加载金标不等于给模型看金标。** `load_questions` 包含参考答案，`runner` 只将问题文本、公开提问者 ID 和 K 传给检索器；`build_answer_prompt` 不读答案。参考答案在 `evaluate_question` 的 judge 提示中加入。
 3. **基线 QA 也能看到元数据标签。** `format_message` 把原消息的人物、群组等字段放进上下文。Part 3 的关键是这些字段在检索阶段已经影响了候选和排名。
-4. **QA 和 judge 是两次调用。** 正式本地入口 `run_local_baselines.py` 用同一个 Qwen3-8B 模型、不同提示完成两项任务；`python -m groupmem run` 则使用 HTTP 客户端。回答上限 512 tokens，判分上限 256 tokens，均记录结束原因。
+4. **QA 和 judge 是两次调用。** 正式本地入口 `run_local_baselines.py` 用同一个 Qwen3-8B 模型、不同提示完成两项任务；`python -m sgmem run` 则使用 HTTP 客户端。回答上限 512 tokens，判分上限 256 tokens，均记录结束原因。
 5. **正式分数使用 `official_correct`。** 判分字符串移除非字母并转小写后，必须恰好为 `correct`。`parse_judgment` 较宽松，用于解释输出和统计 unclear；不能拿它的布尔结果替代正式分数。
 6. **完成状态必须核对覆盖。** 成功调用但无法解析的判分仍计入分母；调用错误会让相应准确率暂不可用。`attempts` 保留失败重试，最终预测每题只取最新记录；有一个 `metrics.json` 文件不足以证明运行完成。
 
@@ -104,15 +104,15 @@ F1–F6 对应人物、群组、观点归属、回复、时间更新、跨参与
 
 | 面试可能指向的数字 | 仓库证据 | 对应实现 / 应说明的分母 |
 |---|---|---|
-| BM25 234/715、Dense 204/715 | [`part12-full-20261105/metrics.json`](evidence/part12-full-20261105/metrics.json)、[`outcomes.jsonl`](evidence/part12-full-20261105/outcomes.jsonl) | `qa.official_correct`、`qa.summarize`；这是 all，不能与 536 道 test 的比例直接混比 |
-| 24 道诊断题、38 条失败 | [`failure-annotations.jsonl`](evidence/part12-full-20261105/failure-annotations.jsonl)、`verify_part12_evidence.py` | 按域×题型固定抽样；同题的两个方法可各算一条失败 |
-| dev 选中 hybrid-meta：65/179，对照 hybrid：62/179 | [`structured-qa-dev.json`](evidence/structured-qa-dev.json)、[`structured-freeze.json`](evidence/structured-freeze.json) | `select_exploration.select`；先按 dev 正确数，再按有证据修复、成本和固定顺序选型 |
-| test：hybrid-meta 177/536，对照 164/536 | [`structured-test-comparison.json`](evidence/structured-test-comparison.json) | `runs[method].metrics.overall` 与 `paired.overall`；`analyze_frozen_test.py` 保存配对分析 |
-| 四方向 20 个 dev 条件及最终 HippoRAG test | [`memory-final-20261128.json`](evidence/memory-final-20261128.json) | `dev` 与 `frozen_test` 分开；HippoRAG 0.90 基础 166/536、元数据 167/536 |
+| BM25 234/715、Dense 204/715 | [基线成绩](evidence/baselines/README.md#基线成绩) | `qa.official_correct`、`qa.summarize`；这是 all，不能与 536 道 test 的比例直接混比 |
+| 24 道诊断题、38 条失败 | [失败诊断](evidence/baselines/README.md#失败诊断) | 按域×题型固定抽样；同题的两个方法可各算一条失败 |
+| dev 选中 hybrid-meta：65/179，对照 hybrid：62/179 | [选型表](results.md#选型与配对证据)、[冻结记录](evidence/runs.md#运行身份与冻结) | 冻结记录保存选型依据；先按 dev 正确数，再按有证据修复、成本和固定顺序选型 |
+| test：hybrid-meta 177/536，对照 164/536 | [test 配对比较](results.md#选型与配对证据) | 冻结比较使用同一份 536 题，并按领域和题型核对配对得失 |
+| 四方向 20 个 dev 条件及最终 HippoRAG test | [记忆方法成绩](results.md#完整开发集)、[运行记录](evidence/runs.md) | `dev` 与 `frozen_test` 分开；HippoRAG 0.90 基础 166/536、元数据 167/536 |
 
 以结构化 test 为例，两个方法在相同题目上有 35 道新增正确、22 道退化，净增 13 道，即约 2.43 个百分点。精确 McNemar p≈0.111，不能声称统计显著；hybrid-meta 的 177 题也比 BM25 的 178 题少一题。应说清改进相对于哪个对照成立。
 
-完整追溯顺序是：报告表格 → 汇总 JSON → 同题键对应的逐题结果 → 检索 ID/分数与原文 → QA/judge 输出 → 运行配置及源码身份。`outcomes.jsonl` 是紧凑归档；完整运行另有 `manifest.json`、`run-config.json`、`generation-audit.jsonl` 和 `attempts.jsonl`。仓库未包含全部原始推理日志，只有汇总的地方应明确证据粒度。
+从报告表格和案例中的题目键出发，按[运行记录](evidence/runs.md#原始证据定位)找到对应的逐题预测、检索 ID 与分数、QA/judge 输出，以及运行配置。基线的紧凑逐题记录可从[历史 Git](evidence/README.md#历史归档)读取。
 
 四个方向都完成了开发集探索，但 RAPTOR、LightMem 没有完整 test 准确率。Dense X 的 test 和后续冻结的 HippoRAG test 属于先后进行的比较，不能表述成四方法一次性盲选后全部完成 test。详细数字以[实验结果](results.md)为准。
 
@@ -136,19 +136,13 @@ F1–F6 对应人物、群组、观点归属、回复、时间更新、跨参与
 在仓库根目录、按 [README](../README.md) 配好的环境中执行：
 
 ```bash
-python -m groupmem --help
-python scripts/evaluation/verify_part12_evidence.py
-python scripts/evaluation/verify_part12_evidence.py --benchmark external/GroupMemBench
-python scripts/evaluation/replay_cases.py --list
+python -m sgmem --help
+python -m pytest
 ```
 
-第三条需要已初始化的固定 GroupMemBench 子模块，会额外检查来源消息与回复关系。上述命令不调用模型。已有[六个案例的离线回放](evidence/report/case-demo.html)可配合代码阅读；`Technology/multi_hop_24` 展示支持消息加入，`Healthcare/temporal_23` 展示证据仍在却回答退化，`Finance/term_ambiguity_14` 展示判分争议。
+已有 [六个案例的离线回放](evidence/report/case-demo.html)可配合代码阅读。 `Technology/multi_hop_24` 展示支持消息加入，`Healthcare/temporal_23` 展示证据仍在却回答退化，`Finance/term_ambiguity_14` 展示判分争议。
 
-每位成员各挑一条案例，现场完成四步：找出题目与方法；指出检索如何改变；解释 QA/judge 输出；给出结论的适用范围。再相互交换案例，检查能否独立走通。
-
-当前重构版有一个历史审计入口限制：`analyze_reply_qa.py` 固定比较 `src/groupmem/runner.py`，而旧运行在 `src/sgmem` 下。直接拿旧原始运行执行它或其上层 `analyze_exploration.py` 会遇到路径/键不兼容，应在对应历史提交下重审；上面的离线核验入口不受此问题影响。完整说明见[评测与结果复核](evaluation.md)。
-
-注释版本保留模型提示、参数、算法和保存结果。源码中的注释说明当前实现，不能替代实际运行，也不能将历史测试数量当作重构版当前测试结果。当前仓库没有 `tests/` 目录；面试时应分别说明静态代码核对、归档证据复算和真实模型推理三类验证。
+每位成员各挑一条案例，依次找出题目与方法、说明检索变化、解释 QA 与 judge 输出，并指出结论的适用范围。
 
 ## 8. 第二遍：逐行精读与跨函数追踪
 
@@ -201,8 +195,8 @@ flowchart TD
 | `official_correct`：删去非英文字母后整串等于 `correct` | `Correct.` 通过；`Incorrect` 和 `Correct because ...` 不通过；这是严格格式匹配，没有置信度阈值 | `parse_judgment` 仅作宽松诊断；`summarize` 用保存的 judge 文本重新计算正式分子 |
 | `summarize.aggregate`：`correct / total` 与错误状态 | 分母是传入的最终记录数，包括正常完成但答错或 unclear 的记录；存在调用错误时不报告完整准确率 | 外层 `runner` 还检查实际题目覆盖和 `complete`；本函数本身不检测缺题或重复题 |
 | `summarize_annotations`：`evidence_set & retrieved_ids` / `evidence_set <= retrieved_ids` | 前者判断至少命中一条，后者判断所有支持消息都命中；只有支持集合非空才进入统计 | 同一个失败可能有多标签，但只有一个主标签；证据覆盖、主标签和多标签必须各用自己的分母 |
-| `select_exploration.select`：`(-correct, -grounded_repairs, gpu_hours)` | `min` 按元组从左到右比较；负号让更多正确题和更多有证据修复优先，随后才比较较小成本 | 全部指标相同则沿用候选顺序；依据来自 dev，输出冻结记录供 test 审计读取 |
-| `analyze_frozen_test.audit_generation`：题目、尝试号、阶段组成的键 | 同题重试不能覆盖历史调用；回答与判分也不能混为一次调用 | 配对比较使用双方各自最终成功尝试，早先失败调用仍计入重试资源 |
+| 冻结选型：`(-correct, -grounded_repairs, gpu_hours)` | `min` 按元组从左到右比较；负号让更多正确题和更多有证据修复优先，随后才比较较小成本 | 全部指标相同则沿用候选顺序；依据来自 dev，输出冻结记录供 test 审计读取 |
+| 历史生成审计：题目、尝试号、阶段组成的键 | 同题重试不能覆盖历史调用；回答与判分也不能混为一次调用 | 配对比较使用双方各自最终成功尝试，早先失败调用仍计入重试资源 |
 
 ### 8.3 三个值得手算的例子
 

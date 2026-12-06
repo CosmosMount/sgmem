@@ -1,6 +1,6 @@
 # 元数据与混合检索
 
-实现：`src/groupmem/methods/structured/query.py` 和 `retriever.py`。主方案是 `hybrid-meta`。
+实现位于 `src/sgmem/core/query.py` 和 `src/sgmem/methods/structured.py`。主方案是 `hybrid-meta`。
 
 ## 框架与公式
 

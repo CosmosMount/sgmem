@@ -1,0 +1,75 @@
+diff --git a/src/lightmem/memory/lightmem.py b/src/lightmem/memory/lightmem.py
+--- a/src/lightmem/memory/lightmem.py
++++ b/src/lightmem/memory/lightmem.py
+@@ -107,2 +107,8 @@
+ class LightMemory:
++    compressor_factory = staticmethod(PreCompressorFactory.from_config)
++    segmenter_factory = staticmethod(TopicSegmenterFactory.from_config)
++    buffer_factory = SenMemBufferManager
++    manager_factory = staticmethod(MemoryManagerFactory.from_config)
++    retriever_factory = staticmethod(EmbeddingRetrieverFactory.from_config)
++
+     def __init__(self, config: BaseMemoryConfigs = BaseMemoryConfigs()):
+@@ -165,9 +171,9 @@
+             self.logger.info("Initializing pre-compressor")
+-            self.compressor = PreCompressorFactory.from_config(self.config.pre_compressor)
++            self.compressor = self.compressor_factory(self.config.pre_compressor)
+         if self.config.topic_segment:
+             self.logger.info("Initializing topic segmenter")
+-            self.segmenter = TopicSegmenterFactory.from_config(self.config.topic_segmenter, self.config.precomp_topic_shared, self.compressor)
+-            self.senmem_buffer_manager = SenMemBufferManager(max_tokens=self.segmenter.buffer_len, tokenizer=self.segmenter.tokenizer)
++            self.segmenter = self.segmenter_factory(self.config.topic_segmenter, self.config.precomp_topic_shared, self.compressor)
++            self.senmem_buffer_manager = self.buffer_factory(max_tokens=self.segmenter.buffer_len, tokenizer=self.segmenter.tokenizer)
+         self.logger.info("Initializing memory manager")
+-        self.manager = MemoryManagerFactory.from_config(self.config.memory_manager)
++        self.manager = self.manager_factory(self.config.memory_manager)
+         self.shortmem_buffer_manager = ShortMemBufferManager(max_tokens = 512, tokenizer=getattr(self.manager, "tokenizer", self.manager.config.model))
+@@ -183,3 +189,3 @@
+             self.logger.info("Initializing embedding retriever")
+-            self.embedding_retriever = EmbeddingRetrieverFactory.from_config(self.config.embedding_retriever)
++            self.embedding_retriever = self.retriever_factory(self.config.embedding_retriever)
+             if hasattr(self.config, 'summary_retriever') and self.config.summary_retriever is not None:
+@@ -314,5 +320,5 @@
+         if force_segment and self.config.topic_segment:
+-            all_segments = self.senmem_buffer_manager.cut_with_segmenter(self.segmenter, self.text_embedder, force_segment)    
++            all_segments.extend(self.senmem_buffer_manager.cut_with_segmenter(self.segmenter, self.text_embedder, force_segment))
+             
+-        if not all_segments:
++        if not all_segments and not (force_extract and self.shortmem_buffer_manager.buffer):
+             self.logger.debug(f"[{call_id}] No segments generated, returning empty result")
+@@ -329,3 +335,2 @@
+         
+-        global GLOBAL_TOPIC_IDX
+         topic_id_mapping = []
+@@ -334,4 +339,4 @@
+             for topic_segment in api_call_segments:
+-                api_call_topic_ids.append(GLOBAL_TOPIC_IDX)
+-                GLOBAL_TOPIC_IDX += 1
++                api_call_topic_ids.append(self._groupmem_topic_index)
++                self._groupmem_topic_index += 1
+             topic_id_mapping.append(api_call_topic_ids)
+@@ -420,6 +425,7 @@
+                 embedding_vector = self.text_embedder.embed(embed_text)
+-                ids = mem_obj.id
+-                while self.embedding_retriever.exists(ids):
+-                    ids = str(uuid.uuid4())
+-                    mem_obj.id = ids
++                identity = f'{self.embedding_retriever.collection_name}:{self._groupmem_insert_index}'
++                ids = str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
++                self._groupmem_insert_index += 1
++                if self.embedding_retriever.exists(ids):
++                    raise RuntimeError(f'Duplicate LightMem entry {ids}')
+                 payload = {
+@@ -436,2 +442,3 @@
+                     "anchor_dia_id": mem_obj.anchor_dia_id,
++                    "source_ids": [mem_obj.anchor_dia_id],
+                     "original_memory": mem_obj.original_memory,
+diff --git a/src/lightmem/memory/utils.py b/src/lightmem/memory/utils.py
+--- a/src/lightmem/memory/utils.py
++++ b/src/lightmem/memory/utils.py
+@@ -111,4 +111,4 @@
+             new_dt = base_dt + offset
+-            msg['time_stamp'] = new_dt.isoformat(timespec='milliseconds')
++            msg['time_stamp'] = msg.get('source_time_stamp') or new_dt.isoformat(timespec='milliseconds')
+     
+     for segments in extract_list:

@@ -25,6 +25,6 @@ RAPTOR 与 LightMem 的最小上游补丁保存在各自方法目录中。HippoR
 
 LightMem 压缩器为 `microsoft/llmlingua-2-bert-base-multilingual-cased-meetingbank`，revision `5f0c82792b7ea14c6484e015b6a072009496b7f2`。模型权重不纳入本仓库，按对应模型许可部署。
 
-GroupMemBench 数据与问题按其固定 README 的 CC BY 4.0 使用，代码许可见 [保留的上游 LICENSE](evidence/part12-full-20261105/GroupMemBench-LICENSE)。证据中的源消息摘录保持原文，配对标注和模型回答属于本项目分析。
+GroupMemBench 数据与问题按其固定 README 的 CC BY 4.0 使用，代码许可见 [保留的上游 LICENSE](evidence/baselines/GroupMemBench-LICENSE)。证据中的源消息摘录保持原文，配对标注和模型回答属于本项目分析。
 
 当前 `requirements.txt` 沿用 HTTP 容器环境；历史直接 QA 和记忆 worker 的依赖记录见部署文档。完整运行流程见 [部署文档](deployment.md)。

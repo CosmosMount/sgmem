@@ -4,15 +4,18 @@
 # 真正的建库或 QA 命令从 -- 后传入；预算目录可用于恢复时追查每次失败尝试。
 
 import argparse
-from datetime import datetime, timezone
 import json
 import math
 import os
-from pathlib import Path
 import re
 import signal
 import subprocess
 import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sgmem.core.io import write_json_atomic
+
 
 def select_gpu(rows, occupied, minimum):
     # 达到显存门槛后，优先无计算进程的卡，再比较空闲显存和利用率。
@@ -22,11 +25,15 @@ def select_gpu(rows, occupied, minimum):
 
 
 def available_gpu(minimum):
-    text = subprocess.check_output([
-        "nvidia-smi", "--query-gpu=index,uuid,memory.free,utilization.gpu",
-        "--format=csv,noheader,nounits"], text=True)
-    occupied = set(subprocess.check_output([
-        "nvidia-smi", "--query-compute-apps=gpu_uuid", "--format=csv,noheader"], text=True).splitlines())
+    text = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=index,uuid,memory.free,utilization.gpu", "--format=csv,noheader,nounits"],
+        text=True,
+    )
+    occupied = set(
+        subprocess.check_output(
+            ["nvidia-smi", "--query-compute-apps=gpu_uuid", "--format=csv,noheader"], text=True
+        ).splitlines()
+    )
     rows = []
     for line in text.splitlines():
         index, uuid, free, utilization = [value.strip() for value in line.split(",")]
@@ -52,12 +59,18 @@ def run(args):
 
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.label):
         raise ValueError("Use a simple unique stage label")
-    if (not math.isfinite(args.max_hours) or args.max_hours <= 0
-            or not math.isfinite(args.max_hours * 3600) or args.min_free_mib <= 0):
+    if (
+        not math.isfinite(args.max_hours)
+        or args.max_hours <= 0
+        or not math.isfinite(args.max_hours * 3600)
+        or args.min_free_mib <= 0
+    ):
         raise ValueError("Stage hours and free memory must be positive")
-    if (args.total_hours is not None and
-            (not math.isfinite(args.total_hours) or args.total_hours <= 0
-             or not math.isfinite(args.total_hours * 3600))):
+    if args.total_hours is not None and (
+        not math.isfinite(args.total_hours)
+        or args.total_hours <= 0
+        or not math.isfinite(args.total_hours * 3600)
+    ):
         raise ValueError("Total hours must be finite and positive")
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
@@ -96,25 +109,37 @@ def run(args):
                     break
             print("Waiting for a GPU with enough free memory; no model loaded", flush=True)
             time.sleep(30)
-        record = {"label": args.label, "gpu": gpu, "command": command,
-                  "started_at_utc": datetime.now(timezone.utc).isoformat(),
-                  "round_limit_seconds": round_limit, "stage_limit_seconds": limit,
-                  "remaining_before_seconds": remaining}
-        active.write_text(json.dumps(record, indent=2) + "\n")
+        record = {
+            "label": args.label,
+            "gpu": gpu,
+            "command": command,
+            "started_at_utc": datetime.now(timezone.utc).isoformat(),
+            "round_limit_seconds": round_limit,
+            "stage_limit_seconds": limit,
+            "remaining_before_seconds": remaining,
+        }
+        write_json_atomic(active, record, ensure_ascii=True)
         # 将物理 GPU 映射给子进程后，子进程通常通过 cuda:0 访问这张可见卡。
-        environment = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu["index"],
-                       "PYTHONDONTWRITEBYTECODE": "1", "TOKENIZERS_PARALLELISM": "false"}
+        environment = {
+            **os.environ,
+            "CUDA_VISIBLE_DEVICES": gpu["index"],
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "TOKENIZERS_PARALLELISM": "false",
+        }
         started, code, process = time.monotonic(), 1, None
         print(f"Starting {args.label} on GPU {gpu['index']}; cap {limit / 3600:.3f} hours", flush=True)
         try:
             with log_path.open("x") as log:
                 # timeout survives a monitor disconnect; its process group contains only this stage.
-                process = subprocess.Popen(["timeout", "--signal=TERM", "--kill-after=10s",
-                                            str(int(limit - 20)), *command],
-                                           stdout=log, stderr=subprocess.STDOUT, env=environment,
-                                           start_new_session=True)
+                process = subprocess.Popen(
+                    ["timeout", "--signal=TERM", "--kill-after=10s", str(int(limit - 20)), *command],
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    env=environment,
+                    start_new_session=True,
+                )
                 record["pid"] = process.pid
-                active.write_text(json.dumps(record, indent=2) + "\n")
+                write_json_atomic(active, record, ensure_ascii=True)
                 code = process.wait()
         finally:
             # 若监督中的进程仍存活，就终止其进程组；随后落账再撤销 active 标记。
@@ -126,8 +151,11 @@ def run(args):
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
-            record.update(wall_seconds=time.monotonic() - started, exit_code=code,
-                          ended_at_utc=datetime.now(timezone.utc).isoformat())
+            record.update(
+                wall_seconds=time.monotonic() - started,
+                exit_code=code,
+                ended_at_utc=datetime.now(timezone.utc).isoformat(),
+            )
             with ledger.open("a") as handle:
                 handle.write(json.dumps(record) + "\n")
                 handle.flush()

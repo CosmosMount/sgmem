@@ -2,20 +2,20 @@
 # Part 3 数据准备入口。生成可核对的公开消息和问题 JSONL，供索引构建与检索使用。
 
 import argparse
-from collections import Counter
 import hashlib
 import html
 import json
-from pathlib import Path
 import random
 import sys
+from collections import Counter
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from groupmem.data import load_messages, load_questions
-from groupmem.runner import CATEGORIES, DOMAINS, _git_info, question_file, write_json
-from groupmem.shards import PUBLISHED_SPLIT, load_frozen_split, row_key
+from sgmem.core.data import CATEGORIES, DOMAINS, load_messages, load_questions, question_file
+from sgmem.core.io import git_info, write_json_atomic
+from sgmem.eval.shards import PUBLISHED_SPLIT, load_frozen_split, row_key
 
 
 def write_rows(path, rows):
@@ -47,8 +47,9 @@ def prepare(output, benchmark, split_path, partition="dev", audit_per_domain=50)
                 if row_key(q) in selected:
                     # Category and ID identify the record, not features for retrieval.
                     # 显式复制字段，使原始问题对象中的参考答案与标注证据无法进入公开源包。
-                    queries.append({key: q[key] for key in (
-                        "domain", "category", "id", "question", "asking_user_id")})
+                    queries.append(
+                        {key: q[key] for key in ("domain", "category", "id", "question", "asking_user_id")}
+                    )
     if {row_key(row) for row in queries} != selected:
         raise ValueError("Public query export does not cover the frozen selection")
     output.mkdir(parents=True)
@@ -56,19 +57,22 @@ def prepare(output, benchmark, split_path, partition="dev", audit_per_domain=50)
         "schema_version": 1,
         "purpose": "Label-free memory pipeline inputs; no inference or scored results",
         "status": "incomplete",
-        "benchmark_git": _git_info(benchmark),
-        "project_git": _git_info(ROOT),
+        "benchmark_git": git_info(benchmark),
+        "project_git": git_info(ROOT),
         "partition": partition,
         "split_sha256": hashlib.sha256(split_path.read_bytes()).hexdigest(),
         "question_count": len(queries),
-        "source_audit": {"seed": 42, "per_domain": audit_per_domain,
-                         "selection": "uniform source messages, independent of questions and answers"},
+        "source_audit": {
+            "seed": 42,
+            "per_domain": audit_per_domain,
+            "selection": "uniform source messages, independent of questions and answers",
+        },
         "identity": "(domain, id); never collapse different source IDs by identical text",
         "visibility": "complete domain corpus, matching the published GroupMemBench baseline",
         "files": {},
         "domains": {},
     }
-    write_json(output / "manifest.json", manifest)
+    write_json_atomic(output / "manifest.json", manifest)
     audit = []
     for domain in DOMAINS:
         path = benchmark / f"data/final/{domain}/synthetic_domain_channels_rolevariants_{domain}.json"
@@ -98,7 +102,7 @@ def prepare(output, benchmark, split_path, partition="dev", audit_per_domain=50)
     manifest["source_audit"]["total"] = len(audit)
     # 语料、问题、审查样本均写出后，才把状态切换为可交给下一步的完成产物。
     manifest["status"] = "complete"
-    write_json(output / "manifest.json", manifest)
+    write_json_atomic(output / "manifest.json", manifest)
     return manifest
 
 
@@ -111,9 +115,17 @@ def main():
     parser.add_argument("--audit-per-domain", type=int, default=50)
     args = parser.parse_args()
     result = prepare(args.output, args.benchmark, args.split, args.partition, args.audit_per_domain)
-    print(json.dumps({"output": str(Path(args.output).resolve()), "queries": result["question_count"],
-                      "messages": sum(d["messages"] for d in result["domains"].values()),
-                      "inference_calls": 0}, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "output": str(Path(args.output).resolve()),
+                "queries": result["question_count"],
+                "messages": sum(d["messages"] for d in result["domains"].values()),
+                "inference_calls": 0,
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":
