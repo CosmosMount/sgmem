@@ -45,8 +45,8 @@ diff --git a/src/lightmem/memory/lightmem.py b/src/lightmem/memory/lightmem.py
              for topic_segment in api_call_segments:
 -                api_call_topic_ids.append(GLOBAL_TOPIC_IDX)
 -                GLOBAL_TOPIC_IDX += 1
-+                api_call_topic_ids.append(self._groupmem_topic_index)
-+                self._groupmem_topic_index += 1
++                api_call_topic_ids.append(self._extraction_topic_index)
++                self._extraction_topic_index += 1
              topic_id_mapping.append(api_call_topic_ids)
 @@ -420,6 +425,7 @@
                  embedding_vector = self.text_embedder.embed(embed_text)
@@ -54,9 +54,9 @@ diff --git a/src/lightmem/memory/lightmem.py b/src/lightmem/memory/lightmem.py
 -                while self.embedding_retriever.exists(ids):
 -                    ids = str(uuid.uuid4())
 -                    mem_obj.id = ids
-+                identity = f'{self.embedding_retriever.collection_name}:{self._groupmem_insert_index}'
++                identity = f'{self.embedding_retriever.collection_name}:{self._memory_insert_index}'
 +                ids = str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
-+                self._groupmem_insert_index += 1
++                self._memory_insert_index += 1
 +                if self.embedding_retriever.exists(ids):
 +                    raise RuntimeError(f'Duplicate LightMem entry {ids}')
                  payload = {

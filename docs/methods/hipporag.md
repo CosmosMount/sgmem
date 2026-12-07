@@ -1,6 +1,6 @@
 # HippoRAG 2：实体、关系与图传播
 
-建库入口为 `python -m sgmem.methods.hipporag.build`。检索器校验已完成索引的模型、语料和生产者身份。新索引的清单命名为 `groupmem-hipporag.json`。
+建库入口为 `python -m sgmem build hipporag`。检索器校验已完成索引的模型、语料和生产者身份。新索引的清单命名为 `groupmem-hipporag.json`。
 
 ## 框架
 

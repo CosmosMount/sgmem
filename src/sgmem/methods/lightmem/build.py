@@ -21,6 +21,7 @@ from sgmem.core.io import (
     import_path,
     package_versions,
     read_jsonl,
+    read_matching_manifest,
     write_json_atomic,
     write_npz_atomic,
 )
@@ -170,12 +171,12 @@ class _NativeWorker:
             )
 
             from sgmem.methods.lightmem.components import (
-                GroupMemLightMemory,
-                GroupMemQdrant,
+                AuditedLightMemory,
+                RangeQdrant,
             )
 
-        self.memory_class = GroupMemLightMemory
-        self.qdrant = GroupMemQdrant
+        self.memory_class = AuditedLightMemory
+        self.qdrant = RangeQdrant
         self.qdrant_config = QdrantConfig
         self.memory = None
         self.options = options
@@ -194,8 +195,8 @@ class _NativeWorker:
                     on_disk=True,
                 )
             )
-            self.memory._groupmem_insert_index = 0
-            self.memory._groupmem_topic_index = 0
+            self.memory._memory_insert_index = 0
+            self.memory._extraction_topic_index = 0
         self.memory.compressor.counts.clear()
         self.memory.segmenter.counts.clear()
         self.memory.senmem_buffer_manager.counts.clear()
@@ -451,9 +452,9 @@ def _build_index(messages, output, protocol, new_group, *, resume=False, score_t
         ],
     }
     if resume:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if any(manifest.get(key) != value for key, value in expected.items()):
-            raise ValueError("LightMem resume inputs or configuration changed")
+        read_matching_manifest(
+            manifest_path, expected, error="LightMem resume inputs or configuration changed"
+        )
         if hashlib.sha256(source_path.read_bytes()).hexdigest() != expected["sources_sha256"]:
             raise ValueError("LightMem source sidecar changed")
     else:
@@ -587,8 +588,7 @@ def build_lightmem(
         worker.close()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def configure_parser(parser):
     parser.add_argument("messages", type=Path, help="Prepared sources JSONL, including domain")
     parser.add_argument("output", type=Path)
     parser.add_argument(
@@ -603,11 +603,19 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--score-threshold", type=float, default=0.9)
     parser.add_argument("--resume", action="store_true")
-    args = parser.parse_args()
+
+
+def run_command(parser, args):
     options = vars(args).copy()
     messages, output = options.pop("messages"), options.pop("output")
     result = build_lightmem(read_jsonl(messages), output, **options)
     print(snapshot_json({"output": str(output), "rows": result["rows"], "groups": len(result["groups"])}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    configure_parser(parser)
+    run_command(parser, parser.parse_args())
 
 
 if __name__ == "__main__":

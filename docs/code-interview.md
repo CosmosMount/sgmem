@@ -24,7 +24,7 @@
 |---|---|---|
 | Part 1：数据 | [`data.py`](../src/sgmem/core/data.py)：`load_messages`、`load_questions` | 原始群聊怎样变成统一消息和题目；哪些字段可供检索使用 |
 | Part 1：基线 | [`bm25.py`](../src/sgmem/methods/bm25.py)、[`dense.py`](../src/sgmem/methods/dense.py) | 正文索引、E5 前缀、分数和稳定 top-K |
-| Part 1/3：执行 | [`runner.py`](../src/sgmem/eval/runner.py)：`run`；[`run_local_baselines.py`](../scripts/run_local_baselines.py)：`main`、`DirectClient` | 选题、检索、生成、检查点与结果落盘 |
+| Part 1/3：执行 | [`runner.py`](../src/sgmem/eval/runner.py)：`run`；[`local.py`](../src/sgmem/eval/local.py)：`run_command`；[`llm.py`](../src/sgmem/core/llm.py)：`DirectClient` | 选题、检索、生成、检查点与结果落盘 |
 | Part 1/3：统一问答 | [`qa.py`](../src/sgmem/eval/qa.py)：`evaluate_question`、`official_correct`、`summarize` | QA 与 judge 的输入边界、正式正确率和失败状态 |
 | Part 1/3：配置与分片 | [`cli.py`](../src/sgmem/cli.py)、[`shards.py`](../src/sgmem/eval/shards.py) | HTTP 入口、冻结划分、多卡互斥分工和严格合并 |
 | Part 2：归因 | [`analysis.py`](../src/sgmem/eval/analysis.py)：`build_annotation_template`、`summarize_annotations` | 标注模板、F1–F9 分类、支持消息与分母 |
@@ -55,7 +55,7 @@ Part 2 读取 Part 1 的逐题结果；Part 3 继续使用 Part 1 的回答和�
 1. **消息与题目身份不同。** 消息是 `(domain, id)`；题目是 `(domain, category, id)`。题号字符串不能独自作为跨域唯一键。同一道题在两个方法下会产生两条结果。
 2. **加载金标不等于给模型看金标。** `load_questions` 包含参考答案，`runner` 只将问题文本、公开提问者 ID 和 K 传给检索器；`build_answer_prompt` 不读答案。参考答案在 `evaluate_question` 的 judge 提示中加入。
 3. **基线 QA 也能看到元数据标签。** `format_message` 把原消息的人物、群组等字段放进上下文。Part 3 的关键是这些字段在检索阶段已经影响了候选和排名。
-4. **QA 和 judge 是两次调用。** 正式本地入口 `run_local_baselines.py` 用同一个 Qwen3-8B 模型、不同提示完成两项任务；`python -m sgmem run` 则使用 HTTP 客户端。回答上限 512 tokens，判分上限 256 tokens，均记录结束原因。
+4. **QA 和 judge 是两次调用。** 正式本地入口 `sgmem run-local` 用同一个 Qwen3-8B 模型、不同提示完成两项任务；`python -m sgmem run` 则使用 HTTP 客户端。回答上限 512 tokens，判分上限 256 tokens，均记录结束原因。
 5. **正式分数使用 `official_correct`。** 判分字符串移除非字母并转小写后，必须恰好为 `correct`。`parse_judgment` 较宽松，用于解释输出和统计 unclear；不能拿它的布尔结果替代正式分数。
 6. **完成状态必须核对覆盖。** 成功调用但无法解析的判分仍计入分母；调用错误会让相应准确率暂不可用。`attempts` 保留失败重试，最终预测每题只取最新记录；有一个 `metrics.json` 文件不足以证明运行完成。
 

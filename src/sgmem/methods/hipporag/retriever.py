@@ -2,58 +2,20 @@
 
 import hashlib
 import json
-import subprocess
-from importlib import metadata
 from math import isfinite
 from pathlib import Path
 
-from sgmem.core.constants import E5_MODEL, QWEN_ENDPOINT, QWEN_MODEL
-from sgmem.core.embeddings import PASSAGE_PREFIX, QUERY_PREFIX
+from sgmem.core.constants import QWEN_ENDPOINT, QWEN_MODEL
 from sgmem.core.io import (
-    dir_lock,
     file_sha256,
     model_fingerprint,
     read_complete_manifest,
-    write_json_atomic,
 )
 from sgmem.core.llm import validate_loopback_v1
 from sgmem.core.text import content_text, format_query
 from sgmem.memory.schema import source_messages
-from sgmem.methods.hipporag.protocol import OpenIEError, _openie_profile
-
-UPSTREAM_COMMIT = "d5c8329422e0a0b834a15874545cb6a74b4f9b26"
-DEFAULT_LLM_BASE_URL = QWEN_ENDPOINT
-
-
-def _verify_upstream(module):
-    try:
-        distribution = metadata.distribution("hipporag")
-        installed = Path(distribution.locate_file("hipporag/__init__.py")).resolve()
-        if installed == Path(module.__file__).resolve():
-            origin = json.loads(distribution.read_text("direct_url.json") or "{}")
-            if origin.get("vcs_info", {}).get("commit_id") == UPSTREAM_COMMIT:
-                return
-    except metadata.PackageNotFoundError:
-        pass
-
-    checkout = Path(module.__file__).resolve().parents[2]
-    command = ["git", "-C", str(checkout)]
-    try:
-        head = subprocess.check_output(
-            [*command, "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
-        ).strip()
-        clean = (
-            subprocess.run(
-                [*command, "diff", "--quiet", "HEAD", "--", "src/hipporag"],
-                check=False,
-                stderr=subprocess.DEVNULL,
-            ).returncode
-            == 0
-        )
-    except (OSError, subprocess.CalledProcessError):
-        head, clean = None, False
-    if head != UPSTREAM_COMMIT or not clean:
-        raise ValueError(f"Use an unmodified HippoRAG checkout at {UPSTREAM_COMMIT}")
+from sgmem.methods.hipporag.build import UPSTREAM_COMMIT, build_index, index_manifest_path
+from sgmem.methods.hipporag.protocol import _openie_profile
 
 
 def _prune_synonyms(graph, threshold):
@@ -87,83 +49,8 @@ def _prune_synonyms(graph, threshold):
     }
 
 
-def _engine(settings, cache_dir, identity, rebuild, *, legacy=False):
-    import hipporag
-    from hipporag.llm import find_gateway
-    from hipporag.utils.config_utils import BaseConfig
-    from sentence_transformers import SentenceTransformer
-
-    _verify_upstream(hipporag)
-    from sgmem.methods.hipporag.components import (
-        CheckedFilter,
-        E5Adapter,
-        SchemaOpenIE,
-        TracedHippoRAG,
-    )
-
-    model_name = settings["llm_name"]
-    if find_gateway(model_name) is not None or model_name.startswith(
-        ("Transformers/", "bedrock/", "bedrock-mantle/")
-    ):
-        raise ValueError("Use a served Qwen model name compatible with the loopback endpoint")
-    encoder = SentenceTransformer(
-        settings["embedding_path"], device=settings["embedding_device"], local_files_only=True
-    )
-
-    config = BaseConfig(
-        save_dir=str(cache_dir),
-        openie_mode="online",
-        llm_name=settings["llm_name"],
-        llm_base_url=settings["llm_base_url"],
-        openie_max_workers=settings["workers"],
-        embedding_model_name=E5_MODEL,
-        embedding_batch_size=settings["batch_size"],
-        embedding_max_seq_len=512,
-        vector_store_type="parquet",
-        temperature=0.0,
-        linking_top_k=5,
-        damping=0.5,
-        passage_node_weight=0.05,
-        synonymy_edge_sim_threshold=settings["synonym_threshold"],
-        force_index_from_scratch=rebuild,
-        save_openie=False,
-    )
-    embedding_adapter = E5Adapter
-    if legacy:
-        # The upstream index stores the fully qualified producer class as a string.
-        embedding_adapter = type(
-            "E5",
-            (E5Adapter,),
-            {
-                "__module__": "groupmem.methods.hipporag.index",
-                "__qualname__": "_engine.<locals>.E5",
-            },
-        )
-    engine = TracedHippoRAG(
-        global_config=config,
-        embedding_model=embedding_adapter(config, PASSAGE_PREFIX, encoder),
-        index_identity=identity,
-    )
-    try:
-        engine.entity_embedding_store.embedding_model = embedding_adapter(config, QUERY_PREFIX, encoder)
-        engine.rerank_filter = CheckedFilter(engine)
-        engine.openie = SchemaOpenIE(engine, cache_dir)
-    except Exception:
-        engine.close()
-        raise
-    return engine, hipporag.Chunk
-
-
-def index_manifest_path(directory):
-    current = directory / "groupmem-hipporag.json"
-    historical = directory / "sgmem-hipporag.json"
-    if current.exists() and historical.exists():
-        raise ValueError(f"Ambiguous HippoRAG index manifests in {directory}")
-    return historical if historical.exists() else current
-
-
 class HippoRAGMemory:
-    """Build or reopen the official graph and map ranked passages back to raw messages."""
+    """Map ranked passages from a prepared HippoRAG graph back to raw messages."""
 
     def __init__(
         self,
@@ -174,7 +61,7 @@ class HippoRAGMemory:
         embedding_revision,
         llm_revision,
         llm_name=QWEN_MODEL,
-        llm_base_url=DEFAULT_LLM_BASE_URL,
+        llm_base_url=QWEN_ENDPOINT,
         embedding_device="cpu",
         batch_size=64,
         workers=8,
@@ -225,6 +112,7 @@ class HippoRAGMemory:
                 path.name: file_sha256(path)
                 for path in (
                     Path(__file__),
+                    Path(__file__).with_name("build.py"),
                     Path(__file__).with_name("components.py"),
                     Path(__file__).with_name("protocol.py"),
                 )
@@ -242,87 +130,6 @@ class HippoRAGMemory:
         }
         self.engine = None
         self.dense_only = dense_only
-
-    def build(self, *, require_existing=False):
-
-        self.close()
-        if not require_existing:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-        elif not self.cache_dir.is_dir():
-            raise ValueError(f"A completed HippoRAG index is required: {self.cache_dir}")
-        manifest_path = index_manifest_path(self.cache_dir)
-        lock_name = (
-            ".sgmem-hipporag.lock"
-            if manifest_path.name == "sgmem-hipporag.json"
-            else ".groupmem-hipporag.lock"
-        )
-        with dir_lock(self.cache_dir / lock_name, timeout=-1):
-            previous = (
-                json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else None
-            )
-            if require_existing and (previous is None or previous.get("status") != "complete"):
-                raise ValueError(f"A completed HippoRAG index is required: {self.cache_dir}")
-            if previous is None and any(item.name != lock_name for item in self.cache_dir.iterdir()):
-                raise ValueError(f"Use a dedicated empty HippoRAG index directory: {self.cache_dir}")
-            previous_identity = previous.get("identity", {}) if previous else {}
-            legacy_adapter = "40908ce359b3e0f4c9c66a54d4f5c1c06c2e257da7076ee4bc7f55eb7ff1d945"
-            legacy = (
-                require_existing
-                and previous_identity
-                and previous_identity == {**self.identity, "adapter_sha256": legacy_adapter}
-            )
-            if previous is not None and (
-                not (legacy or previous_identity == self.identity)
-                or previous.get("status") not in {"building", "complete"}
-            ):
-                raise ValueError("HippoRAG cache identity changed; use a fresh index directory")
-            complete = previous is not None and previous["status"] == "complete"
-            if previous is None:
-                write_json_atomic(manifest_path, {"identity": self.identity, "status": "building"})
-            identity = hashlib.sha256(
-                json.dumps(previous_identity if legacy else self.identity, sort_keys=True).encode()
-            ).hexdigest()
-            engine, chunk = _engine(
-                self.settings,
-                self.cache_dir,
-                identity,
-                rebuild=previous is not None and not complete,
-                legacy=legacy,
-            )
-            try:
-                if not complete:
-                    engine.index(
-                        [
-                            chunk(content=body, metadata={"domain": self.domain, "message_ids": list(ids)})
-                            for body, ids in self.passages.items()
-                        ]
-                    )
-                engine.prepare_retrieval_objects()
-                if len(engine.passage_node_keys) != len(self.passages):
-                    raise ValueError("HippoRAG index passage count differs from the source corpus")
-                for key in engine.passage_node_keys:
-                    body = engine.chunk_embedding_store.get_row(key)["content"]
-                    self._check_sources(body, engine.chunk_metadata.get(key, {}))
-                if not complete:
-                    write_json_atomic(
-                        manifest_path,
-                        {
-                            "identity": self.identity,
-                            "status": "complete",
-                            "messages": len(self.messages),
-                            "graph": engine.get_graph_info(),
-                        },
-                    )
-            except BaseException as exc:
-                try:
-                    if isinstance(exc, OpenIEError):
-                        with (self.cache_dir / "openie-errors.jsonl").open("a", encoding="utf-8") as handle:
-                            handle.write(json.dumps(exc.trace, ensure_ascii=True, allow_nan=False) + "\n")
-                finally:
-                    engine.close()
-                raise
-            self.engine = engine
-        return self
 
     def _check_sources(self, body, metadata):
         ids = self.passages.get(body)
@@ -445,7 +252,7 @@ def load_retriever(args, messages, index):
     threshold = getattr(args, "synonym_threshold", None)
     if threshold is not None and (dense_only or not settings["synonym_threshold"] < threshold <= 1.0):
         raise ValueError("Use a higher synonym threshold on the completed HippoRAG graph")
-    retriever = HippoRAGMemory(messages, index, **settings).build(require_existing=True)
+    retriever = build_index(HippoRAGMemory(messages, index, **settings), require_existing=True)
     provenance = {
         **origin,
         "manifest_sha256": checksum,

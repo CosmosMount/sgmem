@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from time import perf_counter
 
-from sgmem.core.llm import LocalClient
+from sgmem.core import ChatClient
 from sgmem.core.prompts import build_answer_prompt, format_message
 
 
@@ -45,12 +45,13 @@ def official_correct(judge_answer: str) -> bool:
 def evaluate_question(
     question: dict,
     retrieved: list[dict],
-    answer_client: LocalClient,
-    judge_client: LocalClient,
+    answer_client: ChatClient,
+    judge_client: ChatClient,
     agent_system: str,
     judge_system: str,
     *,
     documents: list[str] | None = None,
+    context: dict | None = None,
 ) -> dict:
     """Apply the official prompt layout and judge to one already-retrieved question."""
     if documents is None:
@@ -61,11 +62,9 @@ def evaluate_question(
         docs = list(documents)
     answer_prompt = build_answer_prompt(question, docs)
     start = perf_counter()
-    agent_output = answer_client.complete(agent_system, answer_prompt, max_tokens=512)
+    completion = answer_client.complete(agent_system, answer_prompt, max_tokens=512, context=context)
     answer_seconds = perf_counter() - start
-    answer_usage = answer_client.last_usage
-    answer_finish_reason = getattr(answer_client, "last_finish_reason", None)
-    answer = extract_final(agent_output)
+    answer = extract_final(completion.text)
     judge_prompt = (
         f"Question:\n{question['question']}\n\n"
         f"Gold Answer:\n{question['answer']}\n\n"
@@ -73,35 +72,35 @@ def evaluate_question(
     )
     start = perf_counter()
     try:
-        judge_output = judge_client.complete(judge_system, judge_prompt, max_tokens=256)
+        judgment = judge_client.complete(judge_system, judge_prompt, max_tokens=256, context=context)
     except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
         raise JudgeFailure(
             str(exc),
             {
                 "answer": answer,
-                "agent_output": agent_output,
+                "agent_output": completion.text,
                 "retrieved_docs": docs,
                 "answer_seconds": answer_seconds,
-                "answer_usage": answer_usage,
-                "answer_finish_reason": answer_finish_reason,
+                "answer_usage": completion.usage,
+                "answer_finish_reason": completion.finish_reason,
             },
         ) from exc
     judge_seconds = perf_counter() - start
-    judge_answer = extract_final(judge_output)
+    judge_answer = extract_final(judgment.text)
     return {
         "answer": answer,
-        "agent_output": agent_output,
-        "judge_output": judge_output,
+        "agent_output": completion.text,
+        "judge_output": judgment.text,
         "judge_answer": judge_answer,
         "correct": parse_judgment(judge_answer),
         "official_correct": official_correct(judge_answer),
         "retrieved_docs": docs,
         "answer_seconds": answer_seconds,
         "judge_seconds": judge_seconds,
-        "answer_usage": answer_usage,
-        "judge_usage": judge_client.last_usage,
-        "answer_finish_reason": answer_finish_reason,
-        "judge_finish_reason": getattr(judge_client, "last_finish_reason", None),
+        "answer_usage": completion.usage,
+        "judge_usage": judgment.usage,
+        "answer_finish_reason": completion.finish_reason,
+        "judge_finish_reason": judgment.finish_reason,
     }
 
 

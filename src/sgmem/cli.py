@@ -4,34 +4,23 @@ from __future__ import annotations
 
 import argparse
 import json
+from importlib import import_module
 from pathlib import Path
 
 from sgmem.core.constants import E5_MODEL, E5_REVISION
 from sgmem.core.data import CATEGORIES, DOMAINS
+from sgmem.core.io import read_jsonl, write_json_atomic, write_jsonl_atomic
+from sgmem.eval import RunConfig, run
 from sgmem.eval.analysis import build_annotation_template, summarize_annotations
-from sgmem.eval.runner import make_split, run
+from sgmem.eval.runner import make_split
 from sgmem.eval.shards import PUBLISHED_SPLIT, load_frozen_split
 from sgmem.methods import METHODS
 
 
-def _jsonl(paths: list[str]) -> list[dict]:
-    rows = []
-    for path in paths:
-        with Path(path).open(encoding="utf-8") as handle:
-            rows.extend(json.loads(line) for line in handle if line.strip())
-    return rows
-
-
-def _write_json(path: str, data: object, jsonl: bool = False) -> None:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("x", encoding="utf-8") as handle:
-        if jsonl:
-            for row in data:
-                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-        else:
-            json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
+def _workflow(commands, name, module):
+    parser = commands.add_parser(name, help=module.__doc__)
+    module.configure_parser(parser)
+    parser.set_defaults(workflow=module.run_command, workflow_parser=parser)
 
 
 def main() -> None:
@@ -79,9 +68,30 @@ def main() -> None:
     analysis.add_argument("--annotations", nargs="+", required=True)
     analysis.add_argument("--output", required=True)
 
+    for name, module in (
+        ("prepare", "memory.prepare"),
+        ("retrieve", "memory.export"),
+        ("run-local", "eval.local"),
+        ("merge", "eval.shards"),
+    ):
+        _workflow(sub, name, import_module(f"sgmem.{module}"))
+    build = sub.add_parser("build", help="Build an offline memory index")
+    builders = build.add_subparsers(dest="builder", required=True)
+    for method in ("densex", "raptor", "lightmem", "hipporag"):
+        _workflow(builders, method, import_module(f"sgmem.methods.{method}.build"))
+
     args = parser.parse_args()
-    if getattr(args, "embedding_model", None) == E5_MODEL and args.embedding_revision is None:
-        args.embedding_revision = E5_REVISION
+    if hasattr(args, "workflow"):
+        options = vars(args)
+        workflow = options.pop("workflow")
+        workflow_parser = options.pop("workflow_parser")
+        options.pop("command")
+        options.pop("builder", None)
+        workflow(workflow_parser, args)
+        return
+    output_path = Path(args.output)
+    if args.command != "run":
+        output_path.parent.mkdir(parents=True, exist_ok=True)
     if args.command == "split":
         benchmark = Path(args.benchmark).resolve()
         root = benchmark.parent.parent
@@ -97,21 +107,28 @@ def main() -> None:
         else:
             selection = make_split(benchmark, args.domains, args.seed, args.dev_fraction)
             source = "new sample"
-        _write_json(args.output, selection)
+        write_json_atomic(output_path, selection, overwrite=False)
         print(f"Wrote split ({source}): {args.output}")
     elif args.command == "run":
         if bool(args.split) != bool(args.partition):
             parser.error("--split and --partition must be provided together")
-        output = run(args)
+        if args.embedding_model == E5_MODEL and args.embedding_revision is None:
+            args.embedding_revision = E5_REVISION
+        fields = vars(args).copy()
+        del fields["command"]
+        output = run(RunConfig(**fields))
         print(f"Results: {output}")
         metrics = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
         if metrics["overall"]["errors"]:
             raise SystemExit("Some model calls failed; accuracy is unavailable. See predictions.jsonl.")
     elif args.command == "annotate":
-        rows = build_annotation_template(_jsonl(args.records))
-        _write_json(args.output, rows, jsonl=True)
+        rows = build_annotation_template([row for path in args.records for row in read_jsonl(path)])
+        write_jsonl_atomic(output_path, rows, overwrite=False)
         print(f"Wrote {len(rows)} unlabelled failure examples: {args.output}")
     else:
-        summary = summarize_annotations(_jsonl(args.records), _jsonl(args.annotations))
-        _write_json(args.output, summary)
+        summary = summarize_annotations(
+            [row for path in args.records for row in read_jsonl(path)],
+            [row for path in args.annotations for row in read_jsonl(path)],
+        )
+        write_json_atomic(output_path, summary, overwrite=False)
         print(json.dumps(summary, ensure_ascii=False, indent=2))

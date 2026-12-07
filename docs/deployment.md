@@ -51,7 +51,7 @@ mkdir -p "$RUNS"
 同一入口支持 BM25、Dense、回复方法及全部结构化变体：
 
 ```bash
-python scripts/run_local_baselines.py \
+python -m sgmem run-local \
   --methods bm25 dense hybrid hybrid-meta \
   --full --partition dev \
   --domains Finance Technology Healthcare Manufacturing \
@@ -102,8 +102,8 @@ export PYTHONPATH="$SGMEM_ROOT/src:$UPSTREAMS/HippoRAG/src${PYTHONPATH:+:$PYTHON
 公开输入分开导出，提取器不接触问题与答案：
 
 ```bash
-python scripts/prepare_memory_inputs.py --partition dev --output "$RUNS/input-dev"
-python scripts/prepare_memory_inputs.py --partition test --output "$RUNS/input-test"
+python -m sgmem prepare --partition dev --output "$RUNS/input-dev"
+python -m sgmem prepare --partition test --output "$RUNS/input-test"
 export DOMAIN=Finance
 export MESSAGES="$RUNS/input-dev/messages-$DOMAIN.jsonl"
 export QUERIES="$RUNS/input-dev/queries-dev.jsonl"
@@ -116,7 +116,7 @@ export QUERIES="$RUNS/input-dev/queries-dev.jsonl"
 直接 Qwen 后端不需要服务：
 
 ```bash
-python -m sgmem.methods.densex.build \
+python -m sgmem build densex \
   --messages "$MESSAGES" --backend qwen \
   --model "$QWEN_MODEL" --model-revision "$QWEN_REV" \
   --device cuda --output "$RUNS/densex-$DOMAIN"
@@ -127,7 +127,7 @@ python -m sgmem.methods.densex.build \
 ```bash
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --output "$RUNS/service-densex-$DOMAIN" -- \
-  python -m sgmem.methods.densex.build --messages "$MESSAGES" \
+  python -m sgmem build densex --messages "$MESSAGES" \
   --backend qwen-http --model "$QWEN_MODEL" --model-revision "$QWEN_REV" \
   --device cpu --endpoint http://127.0.0.1:18951/v1 \
   --server-manifest "$RUNS/service-densex-$DOMAIN/service.json" \
@@ -141,7 +141,7 @@ python scripts/run_memory_service.py --model "$QWEN_MODEL" \
 ```bash
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --output "$RUNS/service-raptor-$DOMAIN" -- \
-  python -m sgmem.methods.raptor.build --messages "$MESSAGES" \
+  python -m sgmem build raptor --messages "$MESSAGES" \
   --embedding-path "$E5_MODEL" \
   --embedding-revision "$E5_REV" --qa-tokenizer "$QWEN_MODEL" \
   --tokenizer-revision "$QWEN_REV" --summary-workers 1 \
@@ -160,7 +160,7 @@ export COMPRESSOR_REV=5f0c82792b7ea14c6484e015b6a072009496b7f2
 export TIKTOKEN_CACHE_DIR=/data/models/tiktoken
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --context-length 16384 --output "$RUNS/service-lightmem-$DOMAIN" -- \
-  python -m sgmem.methods.lightmem.build "$MESSAGES" "$RUNS/lightmem-$DOMAIN" \
+  python -m sgmem build lightmem "$MESSAGES" "$RUNS/lightmem-$DOMAIN" \
   --upstream "$UPSTREAMS/LightMem" --endpoint http://127.0.0.1:18951/v1 \
   --model Qwen/Qwen3-8B --embedding-model "$E5_MODEL" \
   --compressor-model "$COMPRESSOR_MODEL" --compressor-revision "$COMPRESSOR_REV" \
@@ -174,7 +174,7 @@ worker 在 CPU 上编码和压缩，服务独占所选 GPU。恢复在 LightMem 
 ```bash
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --output "$RUNS/service-hippo-build-$DOMAIN" -- \
-  python -m sgmem.methods.hipporag.build --messages "$MESSAGES" \
+  python -m sgmem build hipporag --messages "$MESSAGES" \
   --index "$RUNS/hippo-$DOMAIN" --embedding-path "$E5_MODEL" \
   --embedding-revision "$E5_REV" --llm-revision "$QWEN_REV" \
   --embedding-device cpu --synonym-threshold 0.80
@@ -185,7 +185,7 @@ python scripts/run_memory_service.py --model "$QWEN_MODEL" \
 ```bash
 python scripts/run_memory_service.py --model "$QWEN_MODEL" \
   --output "$RUNS/service-hippo-query-$DOMAIN" -- \
-  python scripts/retrieve_memories.py --method hipporag2 \
+  python -m sgmem retrieve --method hipporag2 \
   --messages "$MESSAGES" --questions "$QUERIES" --index "$RUNS/hippo-$DOMAIN" \
   --output "$RUNS/rank-hippo080-$DOMAIN-dev"
 ```
@@ -193,7 +193,7 @@ python scripts/run_memory_service.py --model "$QWEN_MODEL" \
 原阈值排名完成后，在同一查询集合上复用识别缓存导出 0.90：
 
 ```bash
-python scripts/retrieve_memories.py --method hipporag2 --synonym-threshold 0.90 \
+python -m sgmem retrieve --method hipporag2 --synonym-threshold 0.90 \
   --messages "$MESSAGES" --questions "$QUERIES" --index "$RUNS/hippo-$DOMAIN" \
   --output "$RUNS/rank-hippo090-$DOMAIN-dev"
 ```
@@ -203,18 +203,18 @@ python scripts/retrieve_memories.py --method hipporag2 --synonym-threshold 0.90 
 ## 8. 其余记忆方法导出排名
 
 ```bash
-python scripts/retrieve_memories.py --method densex \
+python -m sgmem retrieve --method densex \
   --messages "$MESSAGES" --questions "$QUERIES" --index "$RUNS/densex-$DOMAIN" \
   --embedding-path "$E5_MODEL" --embedding-revision "$E5_REV" \
   --output "$RUNS/rank-densex-$DOMAIN-dev"
 
-python scripts/retrieve_memories.py --method raptor \
+python -m sgmem retrieve --method raptor \
   --messages "$MESSAGES" --questions "$QUERIES" --index "$RUNS/raptor-$DOMAIN/tree.npz" \
   --embedding-path "$E5_MODEL" --embedding-revision "$E5_REV" \
   --qa-tokenizer "$QWEN_MODEL" --tokenizer-revision "$QWEN_REV" \
   --output "$RUNS/rank-raptor-$DOMAIN-dev"
 
-python scripts/retrieve_memories.py --method lightmem \
+python -m sgmem retrieve --method lightmem \
   --messages "$MESSAGES" --questions "$QUERIES" --index "$RUNS/lightmem-$DOMAIN" \
   --output "$RUNS/rank-lightmem-$DOMAIN-dev"
 ```
@@ -227,7 +227,7 @@ python scripts/retrieve_memories.py --method lightmem \
 
 ```bash
 source .venv/bin/activate
-python scripts/run_local_baselines.py --methods densex densex-meta \
+python -m sgmem run-local --methods densex densex-meta \
   --precomputed "$RUNS/rank-densex-Finance-dev" "$RUNS/rank-densex-Technology-dev" \
                 "$RUNS/rank-densex-Healthcare-dev" "$RUNS/rank-densex-Manufacturing-dev" \
   --full --partition dev --domains Finance Technology Healthcare Manufacturing \

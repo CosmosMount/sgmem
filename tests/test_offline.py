@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from sgmem.core.data import load_messages, load_questions
+from sgmem.core.llm import CompletionResult
 from sgmem.eval.qa import (
     JudgeFailure,
     evaluate_question,
@@ -98,14 +99,12 @@ def test_budget_preserves_prefix_and_validates_dropped_sources():
 
 def test_qa_hides_answer_and_retains_partial_failure():
     class Answer:
-        last_usage = {"prompt_tokens": 12}
-
-        def complete(self, system, prompt, max_tokens):
+        def complete(self, system, prompt, max_tokens, *, context=None):
             assert "secret answer" not in prompt
-            return "Notes\nFinal: visible prediction"
+            return CompletionResult("Notes\nFinal: visible prediction", {"prompt_tokens": 12})
 
     class Judge:
-        def complete(self, system, prompt, max_tokens):
+        def complete(self, system, prompt, max_tokens, *, context=None):
             assert "secret answer" in prompt and "visible prediction" in prompt
             raise RuntimeError("service unavailable")
 
@@ -131,3 +130,31 @@ def test_context_stops_at_first_over_budget_even_if_next_prefix_is_shorter():
     documents, trace = select_units({"question": "What?"}, units, Tokenizer(), "system", 40, sources=sources)
     assert documents == []
     assert trace["first_rejected_prompt_tokens"] == 70
+
+
+def test_annotation_cli_publishes_without_overwriting(tmp_path, monkeypatch):
+    from sgmem.cli import main
+
+    records = tmp_path / "predictions.jsonl"
+    records.write_text(
+        json.dumps(
+            {
+                "domain": "D",
+                "category": "temporal",
+                "question_id": "q",
+                "method": "bm25",
+                "status": "ok",
+                "correct": False,
+                "official_correct": False,
+            }
+        )
+        + "\n"
+    )
+    output = tmp_path / "annotations" / "template.jsonl"
+    monkeypatch.setattr("sys.argv", ["sgmem", "annotate", "--records", str(records), "--output", str(output)])
+    main()
+    original = output.read_bytes()
+    assert json.loads(original)["question_id"] == "q"
+    with pytest.raises(FileExistsError):
+        main()
+    assert output.read_bytes() == original

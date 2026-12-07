@@ -1,6 +1,6 @@
 # Dense X：命题级索引
 
-实现：`src/sgmem/methods/densex/retriever.py`；建库入口：`python -m sgmem.methods.densex.build`。
+实现：`src/sgmem/methods/densex/retriever.py`；建库入口：`python -m sgmem build densex`。
 
 ## 框架与组成
 

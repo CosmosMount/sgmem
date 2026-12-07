@@ -76,7 +76,70 @@ def complete_response(create, params):
             )
 
 
-class GroupMemOpenaiManager(OpenaiManager):
+def _format_segment(segment: list[dict], messages_use: str) -> str:
+    """Concatenate messages based on usage strategy"""
+    role_filter = {
+        "user_only": {"user"},
+        "assistant_only": {"assistant"},
+        "hybrid": {"user", "assistant"},
+    }
+
+    if messages_use not in role_filter:
+        raise ValueError(f"Invalid messages_use value: {messages_use}")
+
+    allowed_roles = role_filter[messages_use]
+    message_lines = []
+
+    for mes in segment:
+        if mes.get("role") in allowed_roles:
+            sequence_id = mes["sequence_number"]
+            role = mes["role"]
+            content = mes.get("content", "")
+            speaker_name = mes.get("speaker_name", "")
+            time_stamp = mes.get("time_stamp", "")
+            weekday = mes.get("weekday", "")
+
+            time_prefix = ""
+            if time_stamp and weekday:
+                time_prefix = f"[{time_stamp}, {weekday}] "
+
+            if speaker_name:
+                message_lines.append(f"{time_prefix}{sequence_id // 2}.{speaker_name}: {content}")
+            else:
+                message_lines.append(f"{time_prefix}{sequence_id // 2}.{role}: {content}")
+
+    return "\n".join(message_lines)
+
+
+def _validate_extracted_facts(raw_response, segments, entry_type):
+    parsed = json.loads(raw_response)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("data"), list):
+        raise ValueError("LightMem extraction must return an object with a data array")
+    metadata_facts = clean_response(raw_response)
+    if any(
+        not isinstance(fact, dict)
+        or type(fact.get("source_id")) is not int
+        or not isinstance(fact.get("fact"), str)
+        or not fact["fact"].strip()
+        for fact in metadata_facts
+    ):
+        raise ValueError("LightMem extraction returned an invalid fact")
+
+    # The upstream converters map sources to user turns within this batch.
+    valid_ids = {
+        message["sequence_number"] // 2
+        for segment in segments
+        for message in segment
+        if message["role"] == "user"
+    }
+    for entry in metadata_facts:
+        if entry["source_id"] not in valid_ids:
+            raise ValueError(f"Invalid LightMem source_id {entry['source_id']!r}")
+        entry["entry_type"] = entry_type
+    return metadata_facts
+
+
+class StrictOpenaiManager(OpenaiManager):
     def __init__(self, config):
         self.config = config
         self.context_windows = model_name_context_windows.get(
@@ -132,40 +195,6 @@ class GroupMemOpenaiManager(OpenaiManager):
         topic_id_mapping: list[list[int]] | None,
         entry_type: str = "factual",
     ) -> list[dict | None]:
-        def concatenate_messages(segment: list[dict], messages_use: str) -> str:
-            """Concatenate messages based on usage strategy"""
-            role_filter = {
-                "user_only": {"user"},
-                "assistant_only": {"assistant"},
-                "hybrid": {"user", "assistant"},
-            }
-
-            if messages_use not in role_filter:
-                raise ValueError(f"Invalid messages_use value: {messages_use}")
-
-            allowed_roles = role_filter[messages_use]
-            message_lines = []
-
-            for mes in segment:
-                if mes.get("role") in allowed_roles:
-                    sequence_id = mes["sequence_number"]
-                    role = mes["role"]
-                    content = mes.get("content", "")
-                    speaker_name = mes.get("speaker_name", "")
-                    time_stamp = mes.get("time_stamp", "")
-                    weekday = mes.get("weekday", "")
-
-                    time_prefix = ""
-                    if time_stamp and weekday:
-                        time_prefix = f"[{time_stamp}, {weekday}] "
-
-                    if speaker_name:
-                        message_lines.append(f"{time_prefix}{sequence_id // 2}.{speaker_name}: {content}")
-                    else:
-                        message_lines.append(f"{time_prefix}{sequence_id // 2}.{role}: {content}")
-
-            return "\n".join(message_lines)
-
         self.extracted_ids.extend(
             message["dia_id"]
             for batch in extract_list
@@ -178,65 +207,14 @@ class GroupMemOpenaiManager(OpenaiManager):
         def process_segment_wrapper(args):
             api_call_idx, api_call_segments = args
             try:
-                user_prompt_parts: list[str] = []
-
-                global_topic_ids: list[int] = []
-                if topic_id_mapping and api_call_idx < len(topic_id_mapping):
-                    global_topic_ids = topic_id_mapping[api_call_idx]
-
-                for topic_idx, topic_segment in enumerate(api_call_segments):
-                    if topic_idx < len(global_topic_ids):
-                        global_topic_id = global_topic_ids[topic_idx]
-                    else:
-                        global_topic_id = topic_idx + 1
-
-                    topic_text = concatenate_messages(topic_segment, messages_use)
-                    user_prompt_parts.append(f"--- Topic {global_topic_id} ---\n{topic_text}")
-
-                user_prompt = "\n".join(user_prompt_parts)
-
-                metadata_messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ]
-
-                raw_response, usage_info = self.generate_response(
-                    messages=metadata_messages,
-                    response_format={"type": "json_object"},
+                topic_ids = (
+                    topic_id_mapping[api_call_idx]
+                    if topic_id_mapping and api_call_idx < len(topic_id_mapping)
+                    else []
                 )
-                parsed = json.loads(raw_response)
-                if not isinstance(parsed, dict) or not isinstance(parsed.get("data"), list):
-                    raise ValueError("LightMem extraction must return an object with a data array")
-                metadata_facts = clean_response(raw_response)
-                if any(
-                    not isinstance(fact, dict)
-                    or type(fact.get("source_id")) is not int
-                    or not isinstance(fact.get("fact"), str)
-                    or not fact["fact"].strip()
-                    for fact in metadata_facts
-                ):
-                    raise ValueError("LightMem extraction returned an invalid fact")
-
-                # The upstream converters map sources to user turns within this batch.
-                valid_ids = {
-                    message["sequence_number"] // 2
-                    for segment in api_call_segments
-                    for message in segment
-                    if message["role"] == "user"
-                }
-                for entry in metadata_facts:
-                    if entry["source_id"] not in valid_ids:
-                        raise ValueError(f"Invalid LightMem source_id {entry['source_id']!r}")
-                    entry["entry_type"] = entry_type
-
-                return {
-                    "input_prompt": metadata_messages,
-                    "output_prompt": raw_response,
-                    "cleaned_result": metadata_facts,
-                    "usage": usage_info,
-                    "entry_type": entry_type,
-                }
-
+                return self._extract_batch(
+                    system_prompt, api_call_segments, messages_use, topic_ids, entry_type
+                )
             except Exception as e:
                 raise RuntimeError(f"LightMem extraction batch {api_call_idx} failed: {e}") from e
 
@@ -244,6 +222,39 @@ class GroupMemOpenaiManager(OpenaiManager):
             results = list(executor.map(process_segment_wrapper, enumerate(extract_list)))
 
         return results
+
+    def _extract_batch(self, system_prompt, segments, messages_use, global_topic_ids, entry_type):
+        user_prompt_parts: list[str] = []
+
+        for topic_idx, topic_segment in enumerate(segments):
+            if topic_idx < len(global_topic_ids):
+                global_topic_id = global_topic_ids[topic_idx]
+            else:
+                global_topic_id = topic_idx + 1
+
+            topic_text = _format_segment(topic_segment, messages_use)
+            user_prompt_parts.append(f"--- Topic {global_topic_id} ---\n{topic_text}")
+
+        user_prompt = "\n".join(user_prompt_parts)
+
+        metadata_messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        raw_response, usage_info = self.generate_response(
+            messages=metadata_messages,
+            response_format={"type": "json_object"},
+        )
+        metadata_facts = _validate_extracted_facts(raw_response, segments, entry_type)
+
+        return {
+            "input_prompt": metadata_messages,
+            "output_prompt": raw_response,
+            "cleaned_result": metadata_facts,
+            "usage": usage_info,
+            "entry_type": entry_type,
+        }
 
     def _select_update(self, target_entry, candidate_sources):
         target = target_entry["payload"]["memory"]
@@ -406,7 +417,7 @@ class StrictLlmLingua2Compressor(LlmLingua2Compressor):
         return messages
 
 
-class GroupMemQdrant(Qdrant):
+class RangeQdrant(Qdrant):
     def __init__(self, config):
         super().__init__(config)
         self.insertions = []
@@ -453,16 +464,16 @@ class TurnBuffer(SenMemBufferManager):
         return segments
 
 
-class GroupMemLightMemory(LightMemory):
+class AuditedLightMemory(LightMemory):
     compressor_factory = staticmethod(lambda config: StrictLlmLingua2Compressor(config.configs))
     segmenter_factory = staticmethod(
         lambda config, shared, compressor: CountedSegmenter(config.configs, shared, compressor)
     )
     buffer_factory = TurnBuffer
-    manager_factory = staticmethod(lambda config: GroupMemOpenaiManager(config.configs))
-    retriever_factory = staticmethod(lambda config: GroupMemQdrant(config.configs))
+    manager_factory = staticmethod(lambda config: StrictOpenaiManager(config.configs))
+    retriever_factory = staticmethod(lambda config: RangeQdrant(config.configs))
 
     def __init__(self, config):
         super().__init__(config)
-        self._groupmem_insert_index = 0
-        self._groupmem_topic_index = 0
+        self._memory_insert_index = 0
+        self._extraction_topic_index = 0

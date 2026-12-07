@@ -14,6 +14,10 @@ def question_file(benchmark: Path, domain: str, category: str) -> Path:
     return benchmark / "questions" / domain / f"{category}.jsonl"
 
 
+def messages_file(benchmark: Path, domain: str) -> Path:
+    return benchmark / "data/final" / domain / f"synthetic_domain_channels_rolevariants_{domain}.json"
+
+
 def load_messages(path: str | Path) -> list[dict[str, Any]]:
     """Read one domain's channels in the order used by the official baselines."""
     with Path(path).open(encoding="utf-8") as file:

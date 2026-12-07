@@ -1,6 +1,6 @@
 # LightMem：分群记忆与离线整合
 
-实现及命令：`src/sgmem/methods/lightmem/retriever.py`，`python -m sgmem.methods.lightmem.build`；同目录 `upstream.patch` 只接入组件构造、入库缓冲、稳定 ID 和原始时间戳。适配器负责请求、来源 ID 校验、压缩、Qdrant 过滤和审计，`sleep.py` 执行睡眠更新。
+实现及命令：`src/sgmem/methods/lightmem/retriever.py`，`python -m sgmem build lightmem`；同目录 `upstream.patch` 只接入组件构造、入库缓冲、稳定 ID 和原始时间戳。适配器负责请求、来源 ID 校验、压缩、Qdrant 过滤和审计，`sleep.py` 执行睡眠更新。
 
 ## 框架与组成
 

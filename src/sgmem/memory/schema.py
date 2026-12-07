@@ -1,6 +1,7 @@
 """Validate the public sources, questions, and native memory units."""
 
 import hashlib
+from collections.abc import Iterable, Mapping
 from math import isfinite
 from numbers import Real
 
@@ -21,7 +22,7 @@ SOURCE_FIELDS = {
 QUERY_FIELDS = {"domain", "category", "id", "question"}
 
 
-def source_messages(messages):
+def source_messages(messages: Iterable[dict]) -> dict[tuple[str, str], dict]:
     """Index a source pack by domain and ID, which can repeat across domains."""
     # 也保留输入次序供相似度同分时排序。两个领域都有 Msg_1 并不构成重复。
     sources = {}
@@ -44,11 +45,11 @@ def source_messages(messages):
     return sources
 
 
-def source_digest(message):
+def source_digest(message: dict) -> str:
     return hashlib.sha256(content_text(message).encode("utf-8")).hexdigest()
 
 
-def public_sources(messages):
+def public_sources(messages: Iterable[dict]) -> dict[tuple[str, str], dict]:
     sources = source_messages(messages)
     if len({domain for domain, _ in sources}) != 1:
         raise ValueError("The message pack must belong to one domain")
@@ -62,7 +63,7 @@ def public_sources(messages):
     return sources
 
 
-def public_questions(questions, domain):
+def public_questions(questions: Iterable[dict], domain: str) -> list[dict]:
     seen, selected = set(), []
     for question in questions:
         if (
@@ -90,7 +91,14 @@ def public_questions(questions, domain):
 UNIT_FIELDS = {"unit_id", "text", "score", "source_ids"}
 
 
-def validate_native_units(units, originals, *, raw=False, ordered=False, strict_fields=False):
+def validate_native_units(
+    units: Iterable[dict],
+    originals: Mapping[str, dict],
+    *,
+    raw: bool = False,
+    ordered: bool = False,
+    strict_fields: bool = False,
+):
     seen = set()
     previous_score = float("inf")
     for unit in units:

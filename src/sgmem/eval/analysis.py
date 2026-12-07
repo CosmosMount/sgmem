@@ -68,6 +68,47 @@ def build_annotation_template(records: Iterable[dict[str, Any]]) -> list[dict[st
     ]
 
 
+def _validate_annotation_row(key, row):
+    failure_types = row.get("failure_types", [])
+    if not isinstance(failure_types, list) or any(
+        not isinstance(label, str) or label not in FAILURE_TYPES for label in failure_types
+    ):
+        raise ValueError(f"Invalid failure_types for {key}; expected labels F1–F9")
+    if len(set(failure_types)) != len(failure_types):
+        raise ValueError(f"Duplicate failure label for {key}")
+    chosen = row.get("primary_failure_type")
+    annotator = row.get("annotator", "")
+    evidence = row.get("supporting_message_ids", [])
+    stage = row.get("error_stage")
+    could_help = row.get("metadata_could_help")
+    if (
+        not isinstance(annotator, str)
+        or not isinstance(evidence, list)
+        or any(not isinstance(item, str) or not item for item in evidence)
+    ):
+        raise ValueError(f"Invalid annotator or supporting_message_ids for {key}")
+    if stage not in (None, "retrieval", "qa", "mixed", "unknown", "evaluation"):
+        raise ValueError(f"Invalid error_stage for {key}")
+    if could_help is not None and type(could_help) is not bool:
+        raise ValueError(f"metadata_could_help must be true, false, or null: {key}")
+    if not failure_types:
+        if (
+            chosen is not None
+            or stage is not None
+            or annotator.strip()
+            or evidence
+            or could_help is not None
+            or row.get("notes")
+        ):
+            raise ValueError(f"Partial annotation without failure_types for {key}")
+        return None
+    if not annotator.strip() or chosen not in failure_types:
+        raise ValueError(f"Annotated row needs an annotator and primary label in failure_types: {key}")
+    if "F9" in failure_types and (failure_types != ["F9"] or stage != "evaluation"):
+        raise ValueError(f"Judge disagreements require only F9 and error_stage=evaluation: {key}")
+    return failure_types, chosen, evidence, stage, could_help
+
+
 def summarize_annotations(
     records: Iterable[dict[str, Any]], annotations: Iterable[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -108,43 +149,10 @@ def summarize_annotations(
         row = rows.get(key)
         if row is None:
             continue
-        failure_types = row.get("failure_types", [])
-        if not isinstance(failure_types, list) or any(
-            not isinstance(label, str) or label not in FAILURE_TYPES for label in failure_types
-        ):
-            raise ValueError(f"Invalid failure_types for {key}; expected labels F1–F9")
-        if len(set(failure_types)) != len(failure_types):
-            raise ValueError(f"Duplicate failure label for {key}")
-        chosen = row.get("primary_failure_type")
-        annotator = row.get("annotator", "")
-        evidence = row.get("supporting_message_ids", [])
-        stage = row.get("error_stage")
-        could_help = row.get("metadata_could_help")
-        if (
-            not isinstance(annotator, str)
-            or not isinstance(evidence, list)
-            or any(not isinstance(item, str) or not item for item in evidence)
-        ):
-            raise ValueError(f"Invalid annotator or supporting_message_ids for {key}")
-        if stage not in (None, "retrieval", "qa", "mixed", "unknown", "evaluation"):
-            raise ValueError(f"Invalid error_stage for {key}")
-        if could_help is not None and type(could_help) is not bool:
-            raise ValueError(f"metadata_could_help must be true, false, or null: {key}")
-        if not failure_types:
-            if (
-                chosen is not None
-                or stage is not None
-                or annotator.strip()
-                or evidence
-                or could_help is not None
-                or row.get("notes")
-            ):
-                raise ValueError(f"Partial annotation without failure_types for {key}")
+        labels_for_row = _validate_annotation_row(key, row)
+        if labels_for_row is None:
             continue
-        if not annotator.strip() or chosen not in failure_types:
-            raise ValueError(f"Annotated row needs an annotator and primary label in failure_types: {key}")
-        if "F9" in failure_types and (failure_types != ["F9"] or stage != "evaluation"):
-            raise ValueError(f"Judge disagreements require only F9 and error_stage=evaluation: {key}")
+        failure_types, chosen, evidence, stage, could_help = labels_for_row
         annotated += 1
         method_summary["annotated_failures"] += 1
         method_summary["primary_failure_counts"][chosen] += 1

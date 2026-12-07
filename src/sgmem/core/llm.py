@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from dataclasses import dataclass
 from http.client import HTTPConnection
 from ipaddress import ip_address
+from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -73,6 +75,19 @@ def validate_usage(choice, usage, prompt_tokens, max_tokens):
     )
 
 
+@dataclass(frozen=True)
+class CompletionResult:
+    text: str
+    usage: dict | None = None
+    finish_reason: str | None = None
+
+
+class ChatClient(Protocol):
+    def complete(
+        self, system_prompt: str, user_prompt: str, max_tokens: int, *, context: dict | None = None
+    ) -> CompletionResult: ...
+
+
 class LocalClient:
     """Minimal client for a locally hosted chat-completions endpoint."""
 
@@ -93,10 +108,10 @@ class LocalClient:
             self.loopback = LoopbackChatClient(base_url, timeout=timeout)
         except ValueError:
             self.loopback = None
-        self.last_usage = None
-        self.last_finish_reason = None
 
-    def complete(self, system_prompt: str, user_prompt: str, max_tokens: int) -> str:
+    def complete(
+        self, system_prompt: str, user_prompt: str, max_tokens: int, *, context: dict | None = None
+    ) -> CompletionResult:
         payload = {
             "model": self.model,
             "messages": [
@@ -106,21 +121,24 @@ class LocalClient:
             "max_tokens": max_tokens,
             "temperature": self.temperature,
         }
-        self.last_usage = None
-        self.last_finish_reason = None
         if self.loopback is not None:
             data = self.loopback.chat(payload, api_key=self.api_key)
         else:
             data = self._request(payload)
         try:
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError("Chat completion response has no message content") from exc
         if not isinstance(content, str) or not content.strip():
             raise ValueError("Chat completion response has empty message content")
-        self.last_usage = data.get("usage")
-        self.last_finish_reason = data["choices"][0].get("finish_reason")
-        return content
+        usage = data.get("usage")
+        finish_reason = choice.get("finish_reason")
+        if (usage is not None and not isinstance(usage, dict)) or (
+            finish_reason is not None and not isinstance(finish_reason, str)
+        ):
+            raise ValueError("Chat completion response has invalid usage or finish reason")
+        return CompletionResult(content, usage, finish_reason)
 
     def _request(self, payload):
         headers = {"Content-Type": "application/json"}
@@ -148,15 +166,12 @@ class DirectClient:
         self.audit_path = audit_path
         eos_ids = model.generation_config.eos_token_id
         self.eos_ids = set(eos_ids if isinstance(eos_ids, list) else [eos_ids])
-        self.last_usage = None
-        self.last_finish_reason = None
-        self.context = None
 
-    def complete(self, system_prompt, user_prompt, max_tokens):
+    def complete(
+        self, system_prompt: str, user_prompt: str, max_tokens: int, *, context: dict | None = None
+    ) -> CompletionResult:
         import torch
 
-        self.last_usage = None
-        self.last_finish_reason = None
         prompt = self.tokenizer.apply_chat_template(
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             tokenize=False,
@@ -185,8 +200,8 @@ class DirectClient:
         if not len(generated):
             raise ValueError("The local model returned no generated tokens")
         ended = int(generated[-1]) in self.eos_ids
-        self.last_finish_reason = "stop" if ended else "length"
-        self.last_usage = {
+        finish_reason = "stop" if ended else "length"
+        usage = {
             "prompt_tokens": n_input,
             "completion_tokens": len(generated),
             "total_tokens": int(result.shape[1]),
@@ -195,19 +210,21 @@ class DirectClient:
             handle.write(
                 json.dumps(
                     {
-                        "question": self.context,
+                        "question": context,
                         "stage": self.stage,
                         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
                         "max_tokens": max_tokens,
                         "output_tokens": len(generated),
                         "seconds": time.perf_counter() - call_started,
-                        "finish_reason": self.last_finish_reason,
-                        "usage": self.last_usage,
+                        "finish_reason": finish_reason,
+                        "usage": usage,
                     }
                 )
                 + "\n"
             )
-        return self.tokenizer.decode(generated, skip_special_tokens=True)
+        return CompletionResult(
+            self.tokenizer.decode(generated, skip_special_tokens=True), usage, finish_reason
+        )
 
 
 def load_direct_model(path, device):

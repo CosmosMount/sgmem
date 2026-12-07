@@ -6,13 +6,17 @@ import json
 import os
 import random
 import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from sgmem.core.data import CATEGORIES, load_messages, load_questions, question_file
+from sgmem.core.constants import E5_MODEL
+from sgmem.core.data import CATEGORIES, load_messages, load_questions, messages_file, question_file
 from sgmem.core.io import (
+    dir_lock,
     file_sha256,
     git_info,
     read_checkpoint,
+    read_matching_manifest,
     write_json_atomic,
     write_jsonl_atomic,
 )
@@ -20,6 +24,32 @@ from sgmem.core.llm import LocalClient
 from sgmem.eval.qa import JudgeFailure, evaluate_question, summarize
 from sgmem.memory.context import select_units
 from sgmem.methods import build_retriever
+
+
+@dataclass(kw_only=True)
+class RunConfig:
+    benchmark: str
+    project_root: str
+    output: str
+    domains: list[str]
+    categories: list[str]
+    method: str
+    base_url: str
+    answer_model: str
+    judge_model: str | None = None
+    embedding_model: str = E5_MODEL
+    embedding_revision: str | None = None
+    device: str | None = None
+    batch_size: int = 32
+    top_k: int = 10
+    timeout: float = 120
+    limit: int | None = None
+    split: str | None = None
+    partition: str | None = None
+    resume: bool = False
+    precomputed: list[str] | None = None
+    generation_config: dict | None = None
+    model_provenance: dict | None = None
 
 
 def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: float) -> dict:
@@ -106,14 +136,16 @@ def _build_manifest(args, benchmark, questions_by_cell, expected, *, direct):
     agent_system = agent_path.read_text(encoding="utf-8").strip()
     judge_system = judge_path.read_text(encoding="utf-8").strip()
     inputs = [agent_path, judge_path]
-    inputs += [
-        benchmark / f"data/final/{d}/synthetic_domain_channels_rolevariants_{d}.json" for d in args.domains
-    ]
+    inputs += [messages_file(benchmark, domain) for domain in args.domains]
     inputs += [question_file(benchmark, d, c) for d, c in questions_by_cell]
     fingerprints = {str(p.relative_to(benchmark)): file_sha256(p) for p in inputs}
     if args.split:
         fingerprints["split"] = file_sha256(args.split)
-    config = {key: value for key, value in vars(args).items() if key not in {"handler", "resume"}}
+    config = asdict(args)
+    del config["resume"]
+    for key in ("precomputed", "generation_config", "model_provenance"):
+        if config[key] is None:
+            del config[key]
     config["benchmark"] = str(benchmark)
     manifest = {
         "schema_version": 2,
@@ -126,7 +158,7 @@ def _build_manifest(args, benchmark, questions_by_cell, expected, *, direct):
     replay = None
     context = None
     context_sources = {}
-    if getattr(args, "precomputed", None):
+    if args.precomputed:
         from sgmem.memory.precomputed import context_protocol, load_rankings
 
         context = context_protocol(args.method)
@@ -148,9 +180,11 @@ def _load_resume_state(output, manifest, expected, method, resume):
     index_times = {}
     records_by_id = {}
     if resume:
-        previous = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-        if any(previous.get(key) != value for key, value in manifest.items()):
-            raise ValueError("Resume rejected: configuration, source, or input fingerprint changed")
+        previous = read_matching_manifest(
+            output / "manifest.json",
+            manifest,
+            error="Resume rejected: configuration, source, or input fingerprint changed",
+        )
         index_times = previous.get("index_seconds_by_domain", {})
         for record in read_checkpoint(output / "attempts.jsonl"):
             qid = (record["domain"], record["category"], record["question_id"])
@@ -172,9 +206,9 @@ def _load_resume_state(output, manifest, expected, method, resume):
 def _score_attempt(q, record, retrieved, clients, prompts, context, sources):
     answer_client, judge_client = clients
     agent_system, judge_system = prompts
+    documents = None
     if context is None:
         record["retrieval"] = retrieved
-        result = evaluate_question(q, retrieved, answer_client, judge_client, agent_system, judge_system)
     else:
         documents, trace = select_units(
             q,
@@ -187,9 +221,17 @@ def _score_attempt(q, record, retrieved, clients, prompts, context, sources):
         )
         record["context_trace"] = {**trace, "view": context["view"]}
         record["retrieval"] = retrieved[: len(documents)]
-        result = evaluate_question(
-            q, [], answer_client, judge_client, agent_system, judge_system, documents=documents
-        )
+    audit_context = {key: record[key] for key in ("domain", "category", "question_id", "method", "attempt")}
+    result = evaluate_question(
+        q,
+        retrieved,
+        answer_client,
+        judge_client,
+        agent_system,
+        judge_system,
+        documents=documents,
+        context=audit_context,
+    )
     record.update(result)
     record["prediction"] = result["answer"]
     if context is not None:
@@ -221,10 +263,7 @@ def _evaluate_domain(
     if not pending:
         return
     if replay is None:
-        message_path = (
-            benchmark / "data/final" / domain / f"synthetic_domain_channels_rolevariants_{domain}.json"
-        )
-        messages = load_messages(message_path)
+        messages = load_messages(messages_file(benchmark, domain))
         index_started = time.perf_counter()
         retriever = build_retriever(
             args.method, messages, args.embedding_model, args.device, args.batch_size, args.embedding_revision
@@ -248,15 +287,6 @@ def _evaluate_domain(
             if partition_by_id:
                 record["partition"] = partition_by_id[qid]
             record["attempt"] = records_by_id.get(qid, {}).get("attempt", 0) + 1
-            for client in clients:
-                if hasattr(client, "context"):
-                    client.context = {
-                        "domain": domain,
-                        "category": category,
-                        "question_id": q["id"],
-                        "method": args.method,
-                        "attempt": record["attempt"],
-                    }
             try:
                 asker = q.get("asking_user_id") or ""
                 retrieval_started = time.perf_counter()
@@ -317,10 +347,10 @@ def _finalize_run(output, manifest, expected, records_by_id, index_times, starte
     write_json_atomic(output / "manifest.json", manifest)
 
 
-def run(args, client_factory=None, *, stage_clients=None) -> Path:
+def run(args: RunConfig, client_factory=None, *, stage_clients=None) -> Path:
     """Run one method over the selected questions and persist every attempt."""
     benchmark, output = Path(args.benchmark).resolve(), Path(args.output).resolve()
-    resume = getattr(args, "resume", False)
+    resume = args.resume
     questions, expected, partitions = _select_questions(args, benchmark)
     manifest, prompts, replay, context, context_sources = _build_manifest(
         args,
@@ -329,41 +359,46 @@ def run(args, client_factory=None, *, stage_clients=None) -> Path:
         expected,
         direct=client_factory is not None or stage_clients is not None,
     )
-    manifest, records, index_times = _load_resume_state(output, manifest, expected, args.method, resume)
-    started = time.perf_counter()
-    try:
-        if stage_clients is None:
-            factory = client_factory or LocalClient
-            key = os.environ.get("GROUPMEM_API_KEY") or os.environ.get("SGMEM_API_KEY")
-            clients = (
-                factory(args.base_url, args.answer_model, timeout=args.timeout, api_key=key),
-                factory(
-                    args.base_url, args.judge_model or args.answer_model, timeout=args.timeout, api_key=key
-                ),
-            )
-        else:
-            clients = stage_clients
-        if context is not None and not callable(getattr(clients[0], "tokenizer", None)):
-            raise ValueError("Native context requires the in-process answer client tokenizer")
-        with (output / "attempts.jsonl").open("a" if resume else "x", encoding="utf-8") as handle:
-            for domain in args.domains:
-                _evaluate_domain(
-                    domain,
-                    args,
-                    benchmark,
-                    output,
-                    handle,
-                    questions,
-                    expected,
-                    partitions,
-                    records,
-                    index_times,
-                    clients,
-                    prompts,
-                    replay,
-                    context,
-                    context_sources,
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with dir_lock(output.with_name(output.name + ".lock")):
+        manifest, records, index_times = _load_resume_state(output, manifest, expected, args.method, resume)
+        started = time.perf_counter()
+        try:
+            if stage_clients is None:
+                factory = client_factory or LocalClient
+                key = os.environ.get("GROUPMEM_API_KEY") or os.environ.get("SGMEM_API_KEY")
+                clients = (
+                    factory(args.base_url, args.answer_model, timeout=args.timeout, api_key=key),
+                    factory(
+                        args.base_url,
+                        args.judge_model or args.answer_model,
+                        timeout=args.timeout,
+                        api_key=key,
+                    ),
                 )
-    finally:
-        _finalize_run(output, manifest, expected, records, index_times, started)
+            else:
+                clients = stage_clients
+            if context is not None and not callable(getattr(clients[0], "tokenizer", None)):
+                raise ValueError("Native context requires the in-process answer client tokenizer")
+            with (output / "attempts.jsonl").open("a" if resume else "x", encoding="utf-8") as handle:
+                for domain in args.domains:
+                    _evaluate_domain(
+                        domain,
+                        args,
+                        benchmark,
+                        output,
+                        handle,
+                        questions,
+                        expected,
+                        partitions,
+                        records,
+                        index_times,
+                        clients,
+                        prompts,
+                        replay,
+                        context,
+                        context_sources,
+                    )
+        finally:
+            _finalize_run(output, manifest, expected, records, index_times, started)
     return output

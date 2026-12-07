@@ -15,6 +15,7 @@ from sgmem.core.io import (
     model_fingerprint,
     package_versions,
     read_checkpoint,
+    read_matching_manifest,
     write_json_atomic,
 )
 from sgmem.core.llm import validate_loopback_v1
@@ -141,9 +142,11 @@ def build(args):
         raise ValueError(f"No proposition manifest to resume: {manifest_path}")
     with dir_lock(output / ".build.lock"):
         if args.resume:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if manifest["identity"] != identity:
-                raise ValueError("Resume rejected: source, extractor, model, or generation settings changed")
+            manifest = read_matching_manifest(
+                manifest_path,
+                {"identity": identity},
+                error="Resume rejected: source, extractor, model, or generation settings changed",
+            )
             for session in manifest.get("sessions", []):
                 if session["status"] == "running":
                     session.update(status="interrupted", wall_seconds=None)
@@ -220,8 +223,7 @@ def build(args):
     return rows_path
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def configure_parser(parser):
     parser.add_argument("--messages", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument(
@@ -237,7 +239,16 @@ def main():
     parser.add_argument("--endpoint", default=QWEN_ENDPOINT, help="Loopback Qwen API base URL for qwen-http")
     parser.add_argument("--server-manifest", type=Path, help="Ready local vLLM service.json for qwen-http")
     parser.add_argument("--resume", action="store_true")
-    print(build(parser.parse_args()))
+
+
+def run_command(parser, args):
+    print(build(args))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    configure_parser(parser)
+    run_command(parser, parser.parse_args())
 
 
 if __name__ == "__main__":

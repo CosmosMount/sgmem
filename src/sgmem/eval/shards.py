@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import hashlib
 import json
@@ -9,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 from sgmem.core.data import load_questions, question_file
-from sgmem.core.io import read_jsonl, write_json_atomic
+from sgmem.core.io import PROJECT_ROOT, file_sha256, read_jsonl, write_json_atomic, write_jsonl_atomic
 from sgmem.eval.qa import summarize
 from sgmem.memory.precomputed import PRECOMPUTED_METHODS
 from sgmem.methods import METHODS
@@ -105,6 +106,99 @@ def implementation_signature(root, commit):
     return signature
 
 
+def _load_and_verify_shard(part, expected, partition, project_root, methods):
+    part = Path(part).resolve()
+    manifest = json.loads((part / "manifest.json").read_text(encoding="utf-8"))
+    config = manifest["config"]
+    method = config["method"]
+    if method not in methods or manifest["status"] != "complete":
+        raise ValueError(f"Incomplete or unknown method: {part}")
+    if config["partition"] != partition or config["limit"] is not None:
+        raise ValueError("Aggregated shards must cover the requested partition without a limit")
+    protocol = {
+        k: v
+        for k, v in config.items()
+        if k not in {"method", "output", "project_root", "benchmark", "split", "resume", "precomputed"}
+    }
+    protocol["benchmark_commit"] = manifest["benchmark_git"]["commit"]
+    protocol["inputs"] = {k: v for k, v in manifest["input_sha256"].items() if k != "split"}
+    run = json.loads((part.parent / "run-config.json").read_text(encoding="utf-8"))
+    runtime = {
+        k: run[k]
+        for k in (
+            "packages",
+            "model_files",
+            "enable_thinking",
+            "temperature",
+            "top_p",
+            "top_k",
+            "answer_max_tokens",
+            "judge_max_tokens",
+            "seed_per_call",
+        )
+    }
+    if manifest["project_git"]["status"] or manifest["benchmark_git"]["status"]:
+        raise ValueError("Cannot merge uncommitted source")
+    signature = implementation_signature(project_root, manifest["project_git"]["commit"])
+    subset = partition_map(json.loads((part.parent / "split.json").read_text(encoding="utf-8")))
+    if any(key not in expected or expected[key] != value for key, value in subset.items()):
+        raise ValueError("Shard changes the frozen dev/test membership")
+    part_records = read_jsonl(part / "predictions.jsonl")
+    if len(part_records) != manifest["expected_questions"] or len(part_records) != len(subset):
+        raise ValueError("Shard record count disagrees with manifest or split")
+    # 一道题既不能在分片内部重复，也不能在同一方法的不同分片间重复。
+    records = {}
+    for record in part_records:
+        key = row_key(record)
+        if record["status"] != "ok" or record["method"] != method:
+            raise ValueError("Failed record or wrong method")
+        if key not in subset or record.get("partition") != expected.get(key):
+            raise ValueError("Question missing from split or incorrect partition")
+        if key in records:
+            raise ValueError("Duplicate result across shards")
+        records[key] = record
+    if records.keys() != subset.keys():
+        raise ValueError("Incomplete shard coverage")
+    provenance = {
+        "path": str(part),
+        "commit": manifest["project_git"]["commit"],
+        "method": method,
+        "questions": len(part_records),
+        "sha256": {
+            name: file_sha256(part / name) for name in ("manifest.json", "predictions.jsonl", "metrics.json")
+        },
+    }
+    resources = {
+        "gpu_hours": run.get("gpu_hours"),
+        "wall_seconds": run.get("wall_seconds"),
+        "gpu": run.get("CUDA_VISIBLE_DEVICES"),
+    }
+    rankings = manifest.get("precomputed", {}) if method in PRECOMPUTED_METHODS else {}
+    if method in PRECOMPUTED_METHODS and set(rankings) != {key[0] for key in subset}:
+        raise ValueError("Precomputed ranking provenance does not cover the shard domains")
+    return method, records, (protocol, runtime, signature), rankings, provenance, resources
+
+
+def _write_merged_outputs(output, split, records, aggregation):
+    output.mkdir(parents=True)
+    summary = {}
+    expected = partition_map(split)
+    for method, rows in records.items():
+        method_output = output / method
+        method_output.mkdir()
+        ordered = [rows[key] for key in sorted(expected)]
+        write_jsonl_atomic(method_output / "predictions.jsonl", ordered)
+        metrics = summarize(ordered)
+        metrics.update(complete=True, expected_questions=len(expected))
+        write_json_atomic(method_output / "metrics.json", metrics)
+        summary[method] = metrics
+    write_json_atomic(output / "split.json", split)
+    write_json_atomic(output / "benchmark-summary.json", summary)
+    aggregation["merged_split_sha256"] = file_sha256(output / "split.json")
+    write_json_atomic(output / "aggregation.json", aggregation)
+    return summary
+
+
 def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "dense"), partition="all"):
     """Merge completed method directories, refusing missing IDs or mixed protocols."""
     output, split_path = Path(output), Path(split_path)
@@ -124,130 +218,74 @@ def merge_runs(parts, split_path, output, project_root, *, methods=("bm25", "den
     records = {method: {} for method in methods}
     provenance, resource_runs = [], {}
     ranking_fingerprints = {}
-    reference_protocol = reference_runtime = reference_implementation = None
-    for raw_part in parts:
-        part = Path(raw_part).resolve()
-        manifest = json.loads((part / "manifest.json").read_text(encoding="utf-8"))
-        config = manifest["config"]
-        method = config["method"]
-        if method not in records or manifest["status"] != "complete":
-            raise ValueError(f"Incomplete or unknown method: {part}")
-        if config["partition"] != partition or config["limit"] is not None:
-            raise ValueError("Aggregated shards must cover the requested partition without a limit")
-        protocol = {
-            k: v
-            for k, v in config.items()
-            if k not in {"method", "output", "project_root", "benchmark", "split", "resume", "precomputed"}
-        }
-        protocol["benchmark_commit"] = manifest["benchmark_git"]["commit"]
-        protocol["inputs"] = {k: v for k, v in manifest["input_sha256"].items() if k != "split"}
-        run = json.loads((part.parent / "run-config.json").read_text(encoding="utf-8"))
-        runtime = {
-            k: run[k]
-            for k in (
-                "packages",
-                "model_files",
-                "enable_thinking",
-                "temperature",
-                "top_p",
-                "top_k",
-                "answer_max_tokens",
-                "judge_max_tokens",
-                "seed_per_call",
-            )
-        }
-        if manifest["project_git"]["status"] or manifest["benchmark_git"]["status"]:
-            raise ValueError("Cannot merge uncommitted source")
-        signature = implementation_signature(project_root, manifest["project_git"]["commit"])
-        if reference_protocol is None:
-            reference_protocol, reference_runtime, reference_implementation = protocol, runtime, signature
-        elif (
-            protocol != reference_protocol
-            or runtime != reference_runtime
-            or signature != reference_implementation
-        ):
+    reference = None
+    for part in parts:
+        method, rows, signature, rankings, artifact, resources = _load_and_verify_shard(
+            part, expected, partition, project_root, methods
+        )
+        if reference is None:
+            reference = signature
+        elif signature != reference:
             raise ValueError("Shards differ in protocol, runtime, model, input, or core implementation")
-        subset = partition_map(json.loads((part.parent / "split.json").read_text(encoding="utf-8")))
-        if any(key not in expected or expected[key] != value for key, value in subset.items()):
-            raise ValueError("Shard changes the frozen dev/test membership")
-        if method in PRECOMPUTED_METHODS:
-            rankings = manifest.get("precomputed", {})
-            domains = {key[0] for key in subset}
-            if set(rankings) != domains:
-                raise ValueError("Precomputed ranking provenance does not cover the shard domains")
+        if rankings:
             fingerprints = ranking_fingerprints.setdefault(method, {})
-            for domain, artifact in rankings.items():
+            for domain, ranking in rankings.items():
                 identity = {
-                    name: artifact[name]
+                    name: ranking[name]
                     for name in ("manifest_sha256", "ranking_sha256", "source_pack_sha256")
                 }
                 if fingerprints.setdefault(domain, identity) != identity:
                     raise ValueError(f"Shards use different completed rankings for {method}/{domain}")
-        part_records = read_jsonl(part / "predictions.jsonl")
-        if len(part_records) != manifest["expected_questions"] or len(part_records) != len(subset):
-            raise ValueError("Shard record count disagrees with manifest or split")
-        # 一道题既不能在分片内部重复，也不能在同一方法的不同分片间重复。
-        seen = set()
-        for record in part_records:
-            key = row_key(record)
-            if record["status"] != "ok" or record["method"] != method:
-                raise ValueError("Failed record or wrong method")
-            if key not in subset or record.get("partition") != expected.get(key):
-                raise ValueError("Question missing from split or incorrect partition")
-            if key in seen or key in records[method]:
-                raise ValueError("Duplicate result across shards")
-            seen.add(key)
-            records[method][key] = record
-        if seen != set(subset):
-            raise ValueError("Incomplete shard coverage")
-        provenance.append(
-            {
-                "path": str(part),
-                "commit": manifest["project_git"]["commit"],
-                "method": method,
-                "questions": len(part_records),
-                "sha256": {
-                    name: hashlib.sha256((part / name).read_bytes()).hexdigest()
-                    for name in ("manifest.json", "predictions.jsonl", "metrics.json")
-                },
-            }
-        )
-        resource_runs[str(part.parent)] = {
-            "gpu_hours": run.get("gpu_hours"),
-            "wall_seconds": run.get("wall_seconds"),
-            "gpu": run.get("CUDA_VISIBLE_DEVICES"),
-        }
+        if records[method].keys() & rows.keys():
+            raise ValueError("Duplicate result across shards")
+        records[method].update(rows)
+        provenance.append(artifact)
+        resource_runs[str(Path(artifact["path"]).parent)] = resources
     if any(set(rows) != set(expected) for rows in records.values()):
         raise ValueError("Requested methods do not cover the entire frozen selection")
-    output.mkdir(parents=True)
-    summary = {}
-    for method, rows in records.items():
-        method_output = output / method
-        method_output.mkdir()
-        ordered = [rows[key] for key in sorted(expected)]
-        (method_output / "predictions.jsonl").write_text(
-            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in ordered), encoding="utf-8"
-        )
-        metrics = summarize(ordered)
-        metrics.update(complete=True, expected_questions=len(expected))
-        write_json_atomic(method_output / "metrics.json", metrics)
-        summary[method] = metrics
-    write_json_atomic(output / "split.json", split)
-    write_json_atomic(output / "benchmark-summary.json", summary)
     costs = [r["gpu_hours"] for r in resource_runs.values()]
-    write_json_atomic(
-        output / "aggregation.json",
+    protocol, runtime, implementation = reference
+    return _write_merged_outputs(
+        output,
+        split,
+        records,
         {
             "complete": True,
             "parts": provenance,
-            "implementation": reference_implementation,
-            "protocol": reference_protocol,
-            "runtime": reference_runtime,
+            "implementation": implementation,
+            "protocol": protocol,
+            "runtime": runtime,
             "resource_runs": resource_runs,
             **({"ranking_fingerprints": ranking_fingerprints} if ranking_fingerprints else {}),
             "gpu_hours": sum(costs) if all(cost is not None for cost in costs) else None,
-            "split_sha256": hashlib.sha256(split_path.read_bytes()).hexdigest(),
-            "merged_split_sha256": hashlib.sha256((output / "split.json").read_bytes()).hexdigest(),
+            "split_sha256": file_sha256(split_path),
         },
     )
-    return summary
+
+
+def configure_parser(parser):
+    parser.add_argument("--parts", nargs="+", required=True, help="Completed method directories")
+    parser.add_argument("--split", required=True, help="Original full dev/test split")
+    parser.add_argument("--output", required=True, help="New aggregate directory")
+    parser.add_argument(
+        "--methods", nargs="+", choices=(*METHODS, *PRECOMPUTED_METHODS), default=["bm25", "dense"]
+    )
+    parser.add_argument("--partition", choices=("dev", "test", "all"), default="all")
+
+
+def run_command(parser, args):
+    summary = merge_runs(
+        args.parts, args.split, args.output, PROJECT_ROOT, methods=args.methods, partition=args.partition
+    )
+    for method, metrics in summary.items():
+        print(method, metrics["overall"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    configure_parser(parser)
+    run_command(parser, parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()

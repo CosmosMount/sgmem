@@ -70,10 +70,9 @@ def run(args):
 
                 from sgmem.methods.raptor.build import (
                     LocalQwenSummarizer,
-                    build_raptor,
                 )
                 from sgmem.methods.raptor.retriever import RaptorRetriever
-                from sgmem.methods.raptor.tree import RaptorTree
+                from sgmem.methods.raptor.tree import RaptorTree, build_raptor
 
                 encoder = SentenceTransformer(str(args.embedding_model), device="cpu", local_files_only=True)
                 tokenizer = AutoTokenizer.from_pretrained(args.qa_model, local_files_only=True)
@@ -120,6 +119,7 @@ def run(args):
                 }
                 coverage = lightmem_coverage(manifest)
             else:
+                from sgmem.methods.hipporag.build import build_index
                 from sgmem.methods.hipporag.retriever import HippoRAGMemory
 
                 retriever = HippoRAGMemory(
@@ -133,7 +133,7 @@ def run(args):
                 )
                 try:
                     with import_path(args.vendor / "HippoRAG/src"):
-                        retriever.build()
+                        build_index(retriever)
                     result = {"graph": retriever.engine.get_graph_info(), "retrievals": []}
                     for query in queries:
                         hits, trace = retriever.retrieve_with_trace(query, 10)

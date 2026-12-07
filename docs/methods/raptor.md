@@ -1,6 +1,6 @@
 # RAPTOR：递归摘要树
 
-实现：`src/sgmem/methods/raptor/retriever.py`；建库入口：`python -m sgmem.methods.raptor.build`。
+实现：`src/sgmem/methods/raptor/retriever.py`；建库入口：`python -m sgmem build raptor`。
 
 ## 框架
 

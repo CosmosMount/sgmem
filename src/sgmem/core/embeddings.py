@@ -1,5 +1,8 @@
 """Shared E5 encoding and lossless tokenizer-boundary splitting."""
 
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
 import numpy as np
 
 from sgmem.core.text import format_query
@@ -14,7 +17,7 @@ class E5Embedder:
         self.batch_size = batch_size
         self.reject_truncation = reject_truncation
 
-    def encode(self, texts, *, normalize=True):
+    def encode(self, texts: Iterable[str], *, normalize: bool = True) -> np.ndarray:
         texts = list(texts)
         if not texts:
             raise ValueError("E5 needs at least one input")
@@ -50,7 +53,9 @@ class E5Embedder:
         return self.encode([QUERY_PREFIX + format_query(text, asking_user_id)])[0]
 
 
-def split_by_tokens(tokenizer, text, limit, *, prefix="", special=False, use_token_ends=False):
+def split_by_tokens(
+    tokenizer, text: str, limit: int, *, prefix: str = "", special: bool = False, use_token_ends: bool = False
+) -> Iterator[str]:
     """Preserve the original text while reserving room for a repeated prefix."""
 
     def tokens(chunk):
@@ -77,7 +82,7 @@ def split_by_tokens(tokenizer, text, limit, *, prefix="", special=False, use_tok
     yield text
 
 
-def load_frozen_e5(path, revision):
+def load_frozen_e5(path: str | Path, revision: str):
     from sentence_transformers import SentenceTransformer
 
     from sgmem.core.constants import E5_REVISION, E5_WEIGHTS

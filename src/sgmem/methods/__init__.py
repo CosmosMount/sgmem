@@ -3,11 +3,14 @@
 from importlib import import_module
 from typing import Any
 
+from sgmem.core import NativeRetriever, Retriever
 from sgmem.core.constants import E5_MODEL, E5_REVISION
 from sgmem.methods.bm25 import BM25Retriever
 from sgmem.methods.dense import DenseRetriever
 from sgmem.methods.reply import BM25ReplyRetriever
 from sgmem.methods.structured import STRUCTURED_METHODS, StructuredRetriever
+
+__all__ = ["METHODS", "build_retriever", "load_retriever"]
 
 METHODS = ("bm25", "dense", "bm25-reply", "bm25-reply-order", *STRUCTURED_METHODS)
 MEMORY_LOADERS = {
@@ -29,7 +32,7 @@ def build_retriever(
     device: str | None = None,
     batch_size: int = 32,
     revision: str | None = None,
-) -> BM25Retriever | DenseRetriever:
+) -> Retriever:
     """Build a retriever from the visible messages."""
     if model_name == E5_MODEL and revision is None:
         revision = E5_REVISION
@@ -59,7 +62,7 @@ def build_retriever(
     raise ValueError(f"Unknown retrieval method: {method!r}")
 
 
-def load_retriever(args, sources):
+def load_retriever(args, sources) -> tuple[NativeRetriever, dict, dict]:
     module = import_module(f"sgmem.methods.{MEMORY_LOADERS[args.method]}.retriever")
     index = args.index.resolve(strict=True) if args.index is not None else None
     return module.load_retriever(args, list(sources.values()), index)

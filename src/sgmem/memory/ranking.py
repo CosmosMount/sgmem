@@ -9,8 +9,9 @@ from numbers import Real
 from pathlib import Path
 
 from sgmem.core.constants import CANDIDATE_DEPTH, CONTEXT_BUDGET, TOP_K
-from sgmem.core.io import write_json_atomic
+from sgmem.core.io import record_manifest
 from sgmem.core.query import build_catalog, build_query_plan, reciprocal_rank_fusion
+from sgmem.core.retrieval import NativeRetriever, Retriever, TracedRetriever
 from sgmem.core.text import content_text
 from sgmem.memory.schema import public_questions, validate_native_units
 
@@ -22,7 +23,7 @@ CONTEXT_METHODS = tuple(f"{method}-{view}" for method in CONTEXT_BASES for view 
 
 
 class PairedMemoryRetriever:
-    def __init__(self, retriever, sources, *, compare_metadata=True):
+    def __init__(self, retriever: Retriever, sources, *, compare_metadata=True):
         self.domain = next(iter(sources))[0]
         self.retriever = retriever
         self.sources = {message["id"]: dict(message) for message in sources.values()}
@@ -36,7 +37,7 @@ class PairedMemoryRetriever:
 
     def raw_candidates(self, question, asking_user_id=None):
         depth = min(CANDIDATE_DEPTH, len(self.sources))
-        if hasattr(self.retriever, "retrieve_with_trace"):
+        if isinstance(self.retriever, TracedRetriever):
             hits, native_trace = self.retriever.retrieve_with_trace(
                 question, depth, asking_user_id=asking_user_id
             )
@@ -124,7 +125,7 @@ class PairedMemoryRetriever:
         return base, (meta, meta_trace)
 
 
-def _native_candidates(retriever, sources, domain, question, asking_user_id):
+def _native_candidates(retriever: NativeRetriever, sources, domain, question, asking_user_id):
     hits = retriever.retrieve_native(question, CANDIDATE_DEPTH, asking_user_id=asking_user_id)
     if not 0 < len(hits) <= CANDIDATE_DEPTH:
         raise ValueError(f"Expected a nonempty native candidate pool of at most {CANDIDATE_DEPTH} units")
@@ -156,6 +157,8 @@ def export_rankings(retriever, sources, questions, method, output, provenance, *
     else:
         if f"{method}-{context_view}" not in CONTEXT_METHODS:
             raise ValueError(f"Unsupported context view {context_view!r} for {method}")
+        if context_view == "native" and not isinstance(retriever, NativeRetriever):
+            raise ValueError("Native context export requires a native retriever")
         messages_sha = provenance.get("messages_sha256")
         if not isinstance(messages_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", messages_sha):
             raise ValueError("Context export requires the public source pack SHA-256")
@@ -186,58 +189,56 @@ def export_rankings(retriever, sources, questions, method, output, provenance, *
     }
     if context_view is not None:
         manifest.update(top_k=None, context_budget=CONTEXT_BUDGET, context_view=context_view)
-    write_json_atomic(path, manifest)
-    try:
-        with ExitStack() as stack:
-            handles = [
-                stack.enter_context((output / f"{name}.jsonl").open("x", encoding="utf-8", newline="\n"))
-                for name in names
-            ]
-            for question, key in zip(questions, keys, strict=True):
-                query, asker = question["question"], question.get("asking_user_id")
-                if context_view == "native":
-                    pairs = (_native_candidates(retriever, sources, domain, query, asker),)
-                elif context_view == "raw-budget":
-                    raw, trace = paired.raw_candidates(query, asker)
-                    units = [
-                        {
-                            "unit_id": source,
-                            "text": content_text(paired.sources[source]),
-                            "score": hit["score"],
-                            "source_ids": [source],
-                        }
-                        for source, hit in raw.items()
-                    ]
-                    pairs = ((units, trace),)
-                else:
-                    pairs = paired.rank(query, asker)
-                payloads = [
-                    json.dumps(
-                        {
-                            **key,
-                            "question": question["question"],
-                            "asking_user_id": question.get("asking_user_id"),
-                            "method": name,
-                            "retrieval": hits,
-                            "query_trace": trace,
-                        },
-                        ensure_ascii=False,
-                        allow_nan=False,
-                    )
-                    + "\n"
-                    for name, (hits, trace) in zip(names, pairs, strict=True)
+    with record_manifest(path, manifest):
+        try:
+            with ExitStack() as stack:
+                handles = [
+                    stack.enter_context((output / f"{name}.jsonl").open("x", encoding="utf-8", newline="\n"))
+                    for name in names
                 ]
-                for handle, payload in zip(handles, payloads, strict=True):
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                manifest["completed_queries"] += 1
-        manifest["status"] = "complete"
-    except Exception as exc:
-        manifest["error"] = str(exc)
-        if isinstance(getattr(exc, "trace", None), dict):
-            manifest["error_trace"] = exc.trace
-        raise
-    finally:
-        write_json_atomic(path, manifest)
+                for question, key in zip(questions, keys, strict=True):
+                    query, asker = question["question"], question.get("asking_user_id")
+                    if context_view == "native":
+                        pairs = (_native_candidates(retriever, sources, domain, query, asker),)
+                    elif context_view == "raw-budget":
+                        raw, trace = paired.raw_candidates(query, asker)
+                        units = [
+                            {
+                                "unit_id": source,
+                                "text": content_text(paired.sources[source]),
+                                "score": hit["score"],
+                                "source_ids": [source],
+                            }
+                            for source, hit in raw.items()
+                        ]
+                        pairs = ((units, trace),)
+                    else:
+                        pairs = paired.rank(query, asker)
+                    payloads = [
+                        json.dumps(
+                            {
+                                **key,
+                                "question": question["question"],
+                                "asking_user_id": question.get("asking_user_id"),
+                                "method": name,
+                                "retrieval": hits,
+                                "query_trace": trace,
+                            },
+                            ensure_ascii=False,
+                            allow_nan=False,
+                        )
+                        + "\n"
+                        for name, (hits, trace) in zip(names, pairs, strict=True)
+                    ]
+                    for handle, payload in zip(handles, payloads, strict=True):
+                        handle.write(payload)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    manifest["completed_queries"] += 1
+            manifest["status"] = "complete"
+        except Exception as exc:
+            manifest["error"] = str(exc)
+            if isinstance(getattr(exc, "trace", None), dict):
+                manifest["error_trace"] = exc.trace
+            raise
     return manifest

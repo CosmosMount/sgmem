@@ -1,18 +1,18 @@
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from sgmem.core.constants import E5_MODEL
 from sgmem.core.io import read_jsonl, write_json_atomic
-from sgmem.eval.runner import run
+from sgmem.core.llm import CompletionResult
+from sgmem.eval.runner import RunConfig, run
 from sgmem.eval.shards import merge_runs
 from sgmem.memory.precomputed import load_rankings
 from sgmem.memory.ranking import export_rankings
 from sgmem.memory.schema import public_sources
 from sgmem.methods.densex.retriever import PropositionRetriever, sentence_records
-from sgmem.methods.raptor import build as raptor
+from sgmem.methods.raptor import tree as raptor
 from sgmem.methods.raptor.retriever import RaptorRetriever
 from sgmem.methods.raptor.tree import RaptorTree
 
@@ -112,7 +112,7 @@ def test_raptor_parallel_tree_and_exception(monkeypatch, tmp_path):
 
 def test_run_records_failed_judge_and_resumes(tmp_path):
     domain, category, _, question = benchmark_fixture(tmp_path)
-    args = SimpleNamespace(
+    args = RunConfig(
         benchmark=str(tmp_path),
         project_root=str(Path(__file__).resolve().parents[1]),
         output=str(tmp_path / "run"),
@@ -135,22 +135,21 @@ def test_run_records_failed_judge_and_resumes(tmp_path):
     )
 
     class Answer:
-        last_usage = None
-
-        def complete(self, system, prompt, max_tokens):
+        def complete(self, system, prompt, max_tokens, *, context=None):
             assert question["answer"] not in prompt
-            return "Final: release passed"
+            assert context["question_id"] == question["id"]
+            return CompletionResult("Final: release passed")
 
     class Judge:
-        last_usage = None
-
         def __init__(self, fail):
             self.fail = fail
 
-        def complete(self, system, prompt, max_tokens):
+        def complete(self, system, prompt, max_tokens, *, context=None):
             if self.fail:
+                assert context["attempt"] == 1
                 raise RuntimeError("judge unavailable")
-            return "Final: Correct"
+            assert context["attempt"] == 2
+            return CompletionResult("Final: Correct")
 
     with pytest.raises(RuntimeError, match="Model call failed"):
         run(args, stage_clients=(Answer(), Judge(True)))
@@ -224,6 +223,17 @@ def test_memory_shards_require_same_ranking_identity(tmp_path, monkeypatch):
         write_json_atomic(part / "metrics.json", {})
     result = merge_runs(parts, split, tmp_path / "aggregate", tmp_path, methods=(method,), partition="dev")
     assert result[method]["overall"]["total"] == 2
+    with pytest.raises(ValueError, match="Duplicate result across shards"):
+        merge_runs(
+            [parts[0], *parts], split, tmp_path / "duplicate", tmp_path, methods=(method,), partition="dev"
+        )
+
+    run_config = parts[-1].parent / "run-config.json"
+    runtime = json.loads(run_config.read_text())
+    write_json_atomic(run_config, {**runtime, "seed_per_call": 99})
+    with pytest.raises(ValueError, match="differ in protocol"):
+        merge_runs(parts, split, tmp_path / "protocol", tmp_path, methods=(method,), partition="dev")
+    write_json_atomic(run_config, runtime)
 
     manifest = parts[-1] / "manifest.json"
     payload = json.loads(manifest.read_text())
@@ -259,7 +269,7 @@ def test_loopback_client_uses_configured_host_and_port(monkeypatch):
 
     monkeypatch.setattr("sgmem.core.llm.HTTPConnection", Connection)
     client = LocalClient("http://localhost:19800/v1", "test", api_key="local")
-    assert client.complete("system", "question", 11) == "ok"
+    assert client.complete("system", "question", 11) == CompletionResult("ok", finish_reason="stop")
     assert calls == [
         ("localhost", 19800),
         (
@@ -270,3 +280,74 @@ def test_loopback_client_uses_configured_host_and_port(monkeypatch):
     ]
     with pytest.raises(ValueError, match="loopback"):
         HttpPropositionizer("unused", "http://example.org:19800/v1")
+
+
+def test_http_completion_metadata_and_malformed_response(monkeypatch):
+    from sgmem.core.llm import LocalClient
+
+    client = LocalClient("http://localhost:19800/v1", "test")
+    answers = iter(
+        [
+            {
+                "choices": [{"message": {"content": "partial"}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 12},
+            },
+            {"choices": [{"message": {"content": "second"}}]},
+            {"choices": [{"message": {"content": "third"}}], "usage": []},
+            {"choices": []},
+        ]
+    )
+    monkeypatch.setattr(client.loopback, "chat", lambda *args, **kwargs: next(answers))
+    first = client.complete("system", "question", 20)
+    assert client.complete("system", "question", 20) == CompletionResult("second")
+    assert first == CompletionResult("partial", {"prompt_tokens": 12}, "length")
+    with pytest.raises(ValueError, match="invalid usage"):
+        client.complete("system", "question", 20)
+    with pytest.raises(ValueError, match="no message content"):
+        client.complete("system", "question", 20)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_hipporag_reopens_completed_index_without_rekeying(tmp_path, monkeypatch, legacy):
+    import hashlib
+    from types import SimpleNamespace
+
+    from sgmem.methods.hipporag import build
+    from sgmem.methods.hipporag.retriever import HippoRAGMemory
+
+    model = tmp_path / "e5"
+    cache = tmp_path / "cache"
+    model.mkdir()
+    cache.mkdir()
+    (model / "config.json").write_text("{}")
+    messages = [{"id": "m", "domain": "D", "content": "one source"}]
+    memory = HippoRAGMemory(messages, cache, embedding_path=model, embedding_revision="e5", llm_revision="qa")
+    prior = build._LEGACY_ADAPTER if legacy else build._PREVIOUS_ADAPTER
+    previous = {**memory.identity, "adapter_sha256": prior}
+    manifest = build.index_manifest_path(cache)
+    write_json_atomic(manifest, {"status": "complete", "identity": previous})
+    raw = manifest.read_bytes()
+    calls = []
+    engine = SimpleNamespace(
+        passage_node_keys=["p"],
+        chunk_embedding_store=SimpleNamespace(get_row=lambda key: {"content": "one source"}),
+        chunk_metadata={"p": {"domain": "D", "message_ids": ["m"]}},
+        prepare_retrieval_objects=lambda: None,
+        close=lambda: None,
+    )
+
+    def open_engine(settings, directory, identity, *, rebuild, legacy):
+        calls.append((identity, rebuild, legacy))
+        return engine, None
+
+    monkeypatch.setattr(build, "_engine", open_engine)
+    build.build_index(memory, require_existing=True)
+    assert calls == [
+        (hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest(), False, legacy)
+    ]
+    assert memory.engine is engine
+    assert manifest.read_bytes() == raw
+
+    write_json_atomic(manifest, {"status": "complete", "identity": {**previous, "corpus_sha256": "changed"}})
+    with pytest.raises(ValueError, match="cache identity changed"):
+        build.build_index(memory, require_existing=True)

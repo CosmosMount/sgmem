@@ -6,14 +6,20 @@ import os
 import subprocess
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import ModuleType
+from typing import Iterable
 
 from filelock import FileLock
 
+_source_root = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = _source_root if (_source_root / "pyproject.toml").is_file() else Path.cwd()
 
-def file_sha256(path):
+
+def file_sha256(path: str | Path) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -32,7 +38,7 @@ def read_jsonl(path, *, with_digest=False):
 
 
 @contextmanager
-def _atomic_file(path, mode, **options):
+def _atomic_file(path, mode, *, overwrite=True, **options):
     path = Path(path)
     temporary = None
     try:
@@ -43,15 +49,18 @@ def _atomic_file(path, mode, **options):
             yield handle
             handle.flush()
             os.fsync(handle.fileno())
-        temporary.replace(path)
+        if overwrite:
+            temporary.replace(path)
+        else:
+            path.hardlink_to(temporary)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
-def write_json_atomic(path, value, **options):
+def write_json_atomic(path: str | Path, value: object, *, overwrite=True, **options) -> None:
     settings = {"indent": 2, "ensure_ascii": False, **options}
-    with _atomic_file(path, "w", encoding="utf-8") as handle:
+    with _atomic_file(path, "w", encoding="utf-8", overwrite=overwrite) as handle:
         json.dump(value, handle, **settings)
         handle.write("\n")
 
@@ -148,13 +157,49 @@ def read_complete_manifest(path):
     return manifest, hashlib.sha256(data).hexdigest()
 
 
+def read_matching_manifest(path: Path, expected: dict, *, error: str) -> dict:
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Invalid manifest: {path}")
+    for key, value in expected.items():
+        if key not in manifest or manifest[key] != value:
+            raise ValueError(f"{error}: {key} differs in {path}")
+    return manifest
+
+
+@contextmanager
+def record_manifest(path: Path, manifest: dict, *, started: float | None = None):
+    """Publish the starting state and persist the caller's final state even on failure."""
+    if started is None:
+        started = time.perf_counter()
+    manifest.setdefault("started_at_utc", datetime.now(timezone.utc).isoformat())
+    write_json_atomic(path, manifest)
+    try:
+        yield
+    finally:
+        manifest.update(
+            wall_seconds=time.perf_counter() - started,
+            ended_at_utc=datetime.now(timezone.utc).isoformat(),
+        )
+        write_json_atomic(path, manifest)
+
+
 def require_local_model(path, revision, name):
     if not path or not revision or not (Path(path) / "config.json").is_file():
         raise ValueError(f"Provide a local {name} directory and its pinned revision")
     return Path(path).resolve()
 
 
-def write_jsonl_atomic(path, rows):
-    with _atomic_file(path, "w", encoding="utf-8") as handle:
+def write_jsonl_atomic(path: str | Path, rows: Iterable[object], *, overwrite=True) -> None:
+    with _atomic_file(path, "w", encoding="utf-8", overwrite=overwrite) as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def module_digests(root: Path, *modules: ModuleType) -> dict[str, str]:
+    digests = {}
+    for module in modules:
+        path = Path(module.__file__).resolve()
+        key = path.relative_to(root).as_posix() if path.is_relative_to(root) else module.__name__
+        digests[key] = file_sha256(path)
+    return digests

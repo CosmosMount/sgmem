@@ -24,7 +24,7 @@ flowchart LR
 
 ```text
 src/sgmem/
-  cli.py                  HTTP QA 与标注命令
+  cli.py                  评测、建库、排名和诊断命令
   core/
     constants.py            冻结模型及预算默认值
     data.py                 GroupMemBench 消息、题目与路径约定
@@ -33,6 +33,7 @@ src/sgmem/
     llm.py                  本地模型客户端和服务响应校验
     prompts.py              原文格式与回答提示
     query.py                公开元数据解析与排名融合
+    retrieval.py            原文、轨迹和原生记忆检索接口
     text.py                 正文解码、分词与查询格式
   methods/
     __init__.py           在线检索构建与离线索引加载
@@ -47,16 +48,21 @@ src/sgmem/
   memory/
     schema.py             公开消息、查询和原生记忆单元校验
     ranking.py            共用候选池、元数据配对、排名导出
+    prepare.py            公开消息及问题输入导出
+    export.py             加载索引并导出逐题排名
     precomputed.py        预计算排名与原语料核对
     context.py            原生记忆和原文的 token 预算
   eval/
     qa.py                 回答生成、判分及汇总
     runner.py             题目迭代、检查点和运行清单
+    local.py              本地模型、多方法对照和资源记录
     shards.py             固定划分、分片与严格合并
     analysis.py           失败分类及标注统计
 ```
 
-各离线方法通过 `build.py` 建库，通过 `retriever.py` 加载成品和检索。方法注册表用于排名导出。`scripts/run_local_baselines.py` 负责本地 Transformers QA；`prepare_memory_inputs.py` 和 `retrieve_memories.py` 分别导出公开输入与可供 QA 使用的排名。
+`sgmem prepare` 导出公开输入，`sgmem build <方法>` 建库，`sgmem retrieve` 导出逐题排名。`sgmem run-local` 执行本地 Transformers 对照，`sgmem merge` 合并完成的分片。原脚本和建库模块继续调用这些实现。
+
+评测通过 `RunConfig` 接收配置。回答和判分各自返回 `CompletionResult`，包含文本、用量和结束原因。调用审计的题目身份随当次请求传入。RAPTOR 树算法位于 `tree.py`，HippoRAG 建库和缓存校验位于 `build.py`，LightMem 的 E5 编码可在未导入上游 worker 时独立加载。
 
 ## 数据契约
 
