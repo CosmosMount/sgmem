@@ -24,7 +24,6 @@ QUERY_FIELDS = {"domain", "category", "id", "question"}
 
 def source_messages(messages: Iterable[dict]) -> dict[tuple[str, str], dict]:
     """Index a source pack by domain and ID, which can repeat across domains."""
-    # 也保留输入次序供相似度同分时排序。两个领域都有 Msg_1 并不构成重复。
     sources = {}
     for message in messages:
         if (

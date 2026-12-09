@@ -1,5 +1,4 @@
 """Load a built memory index and export rankings for one GroupMemBench domain."""
-# Part 3 检索入口。对完成的索引和公开问题导出逐题排名，供共用 QA/判分流程读取。
 
 import argparse
 import json
@@ -55,7 +54,6 @@ def run_command(parser, args):
         parser.error("--index is required for all methods except densex-sentences")
     if args.output.exists():
         parser.error(f"Output already exists: {args.output}")
-    # 全量验证字段后，按消息领域选题。检索只接收公开问题正文和可选的询问者。
     message_rows, messages_sha = read_jsonl(args.messages, with_digest=True)
     question_rows, questions_sha = read_jsonl(args.questions, with_digest=True)
     sources = public_sources(message_rows)

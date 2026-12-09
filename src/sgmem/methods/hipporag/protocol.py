@@ -57,7 +57,6 @@ def _parse_filter(response):
 
 
 def _openie_profile():
-    # NER 和关系抽取使用独立 schema 与数量上限。固定提示限制模型只从当前消息抽取。
     profile = {}
     for stage, field in (("ner", "named_entities"), ("triple_extraction", "triples")):
         limit = 64 if stage == "ner" else 32

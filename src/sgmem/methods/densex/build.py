@@ -197,7 +197,7 @@ def build(args):
                         for key, record in indexed.items():
                             if key in records:
                                 continue
-                            # 本次生成的批次审计只附在首个新追加行，避免每行重复计量同一批次。
+                            # Record batch totals once on the first appended row to avoid double-counting.
                             record.update(batch_audit)
                             batch_audit = {}
                             handle.write(json.dumps(record, ensure_ascii=False) + "\n")

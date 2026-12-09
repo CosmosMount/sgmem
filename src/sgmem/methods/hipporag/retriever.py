@@ -80,7 +80,6 @@ class HippoRAGMemory:
 
         self.domain = next(iter(domains))
         self.messages = {message_id: dict(message) for (_, message_id), message in sources.items()}
-        # source_order 独立保存原消息全局位置，展开多个同分 passage 时用它统一排平局。
         self.source_order = {message_id: index for index, message_id in enumerate(self.messages)}
         self.passages = {}
         for message_id, message in self.messages.items():
@@ -143,7 +142,7 @@ class HippoRAGMemory:
         if type(top_k) is not int or top_k < 1:
             raise ValueError("top_k must be a positive integer")
         search_query = format_query(query, asking_user_id)
-        # depth 是唯一正文数，top_k 是原消息数。两者的计量单位不同，共用 index 的 DPR 只跳过图查询。
+        # Retrieve unique passages before applying the original-message limit.
         depth = len(self.passages)
         retrieve = self.engine.retrieve_dpr if self.dense_only else self.engine.retrieve
         result = retrieve([search_query], num_to_retrieve=depth)[0]
@@ -176,7 +175,6 @@ class HippoRAGMemory:
             trace_rows.append({"rank": rank, "score": score, "message_ids": list(ids)})
             expanded.extend((message_id, score, rank) for message_id in ids)
         # All originals inherit their passage score. Source order breaks exact score ties.
-        # 教学假例：同分 passage A 的来源位置为 [0, 4]，B 的来源位置为 [1]，全局排序得到 0、1、4。
         expanded.sort(key=lambda row: (-row[1], self.source_order[row[0]]))
         hits = [
             {"message": self.messages[message_id], "score": score, "passage_rank": rank}

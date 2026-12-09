@@ -146,7 +146,6 @@ def _load_and_verify_shard(part, expected, partition, project_root, methods):
     part_records = read_jsonl(part / "predictions.jsonl")
     if len(part_records) != manifest["expected_questions"] or len(part_records) != len(subset):
         raise ValueError("Shard record count disagrees with manifest or split")
-    # 一道题既不能在分片内部重复，也不能在同一方法的不同分片间重复。
     records = {}
     for record in part_records:
         key = row_key(record)

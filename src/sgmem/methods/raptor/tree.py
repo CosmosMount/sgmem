@@ -187,7 +187,6 @@ def _partition(indices, nodes, vectors, tokens, limit, dimension, threshold, dep
         if len(tokens.encode(_cluster_text(nodes, group))) <= limit:
             result.append(group)
         elif dimension + 1 < len(group) < len(indices) and depth < 5:
-            # 过长簇只有在严格缩小、仍可聚类且未碰递归上限时才继续聚类。
             result.extend(_partition(group, nodes, vectors, tokens, limit, dimension, threshold, depth + 1))
         else:
             current = []

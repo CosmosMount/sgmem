@@ -45,4 +45,4 @@ python -m pytest
 | Part 2：失败分析 | `eval/analysis.py`、[基线失败诊断](docs/evidence/baselines/README.md#失败诊断) | 如何由失败记录回查原消息，区分结构错误、QA 错误与判分争议 |
 | Part 3：改进与消融 | `methods/reply.py`、`methods/structured.py`、四个记忆方法目录及 `memory/` | 改了检索的哪一步、怎样公平对照、dev 选型与冻结 test 得到什么结论 |
 
-文件内的中文注释标记这些职责和关键边界。`eval/runner.py`、`eval/qa.py` 等由多个 Part 共用；保留共用流程，便于沿同一题追溯整个项目。
+`eval/runner.py` 和 `eval/qa.py` 由多个 Part 共用，可以沿同一道题追溯检索、问答和评分。

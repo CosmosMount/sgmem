@@ -39,7 +39,6 @@ class StructuredRetriever(BM25ReplyRetriever):
     """Ablations share candidate generation and rank fusion; final passages stay raw."""
 
     def __init__(self, messages, method, *, dense=None):
-        # 检查二者是否对应后，从父类取得全库正文 BM25、同群回复图和原始消息列表。
         if method not in BRANCHES or ("dense" in BRANCHES[method]) != (dense is not None):
             raise ValueError("Select a structured method, with a dense retriever only for hybrid methods")
         super().__init__(messages)
@@ -71,7 +70,6 @@ class StructuredRetriever(BM25ReplyRetriever):
         original_query = format_query(question, asking_user_id)
         content_scores, content_order = self.rank_content(original_query, depth)
         plan = build_query_plan(question, self.catalog, self.speakers, self.roles, asking_user_id)
-        # 全零分数组仍会产生按原始顺序排列的候选，后续可继续融合其他支路。
         if not content_order:
             return {}, plan, content_scores
         if "fields" in self.branches:
@@ -105,7 +103,6 @@ class StructuredRetriever(BM25ReplyRetriever):
         if mask.any() and residual:
             scores = self.index.get_scores(tokenize(residual))
             candidates = np.flatnonzero(mask & (scores > 0)).tolist()
-            # 范围支路也按词法分降序、同分按行号，最多 depth 条。无候选则不追加此路。
             scoped = sorted(candidates, key=lambda i: (-scores[i], i))[:depth]
             if scoped:
                 orders["scope"] = scoped

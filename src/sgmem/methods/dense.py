@@ -30,6 +30,5 @@ class DenseRetriever:
             raise ValueError("top_k must be positive")
         query_vector = self.embedder.query(query, asking_user_id)
         scores = self.vectors @ query_vector
-        # kind="stable" 保证精确同分沿用输入顺序。例如 [0.4, 0.7, 0.7] 得到 [1, 2, 0]。
         order = np.argsort(-scores, kind="stable")[:top_k]
         return [{"message": self.messages[int(i)], "score": float(scores[i])} for i in order]

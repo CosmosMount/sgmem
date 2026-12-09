@@ -61,7 +61,6 @@ def select_units(question, units, tokenizer, agent_system, budget=CONTEXT_BUDGET
         )
         return int(tokenizer(prompt, return_tensors="pt").input_ids.shape[1])
 
-    # 避免跳过高排名单元来容纳低排名单元。保留两段来源轨迹与首个被拒提示的大小。
     empty = total = prompt_tokens([])
     kept, rejected = 0, None
     # Template rendering and subword merges can make prompt lengths nonmonotonic.

@@ -40,7 +40,6 @@ def build_retriever(
         raise ValueError("Cannot build a retriever without messages")
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
-    # 两个词法分支都建正文 BM25。回复分支额外从同群消息的 reply_to 建邻接表。
     if method == "bm25":
         return BM25Retriever(messages)
     if method == "bm25-reply":

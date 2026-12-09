@@ -89,7 +89,6 @@ class LightMemIndex:
         vector = np.asarray(self.encoder.query(text), dtype=np.float32)
         if vector.shape != (DIMENSIONS,) or not np.isfinite(vector).all():
             raise ValueError("Invalid E5 query embedding")
-        # M×384 的事实矩阵乘 384 维查询向量得到 M 个余弦分数，使用记忆 ID 打破完全同分。
         scores = self.vectors @ vector
         order = sorted(range(len(scores)), key=lambda pos: (-float(scores[pos]), self.entries[pos]["id"]))
         return scores, order
@@ -103,7 +102,6 @@ class LightMemIndex:
         seen = set()
         for pos in order:
             entry = self.entries[pos]
-            # 同一事实的多个来源继承相同分数，并按锚点、证据来源的顺序出榜。
             for source in entry["source_ids"]:
                 if source in seen:
                     continue

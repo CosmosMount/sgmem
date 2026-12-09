@@ -53,7 +53,6 @@ CURRENT_CUE = re.compile(r"\b(?:current|updated|latest|most recent|still need)\b
 
 def build_query_plan(question, catalog, speakers, roles, asking_user_id=None):
     hints = query_hints(question, catalog, prefer_longest=True)
-    # 先把 I'm 等收缩形式改为 I am，再规范化。subject_text 只截取首个列出的连接词之前的
     text = normalize(re.sub(r"\bi['’]m\b", "I am", question, flags=re.I))
     subject_text = re.split(r"\b(?:after|before|while|if|because|although)\b", text, maxsplit=1)[0]
 
@@ -83,5 +82,5 @@ def reciprocal_rank_fusion(orders):
     for order in orders.values():
         for rank, index in enumerate(order, 1):
             scores[index] = scores.get(index, 0.0) + 1.0 / (60 + rank)
-    # 升序比较 (-融合分, 输入行号)，即高分优先，同分取更早的输入消息。
+    # Break fusion score ties by input position.
     return sorted(scores, key=lambda index: (-scores[index], index)), scores

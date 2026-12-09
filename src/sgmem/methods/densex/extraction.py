@@ -138,7 +138,7 @@ class LocalPropositionizer:
             raw, output_tokens, reason = "", 0, "input_too_long"
             if i in generated_by_row:
                 generated = generated_by_row[i]
-                # 首个 EOS 划分完成输出和后续填充。达到生成上限而无 EOS 记为截断。
+                # Trim padding at the first EOS. Reaching the generation limit without EOS is truncation.
                 stop = next((position for position, token in enumerate(generated) if token in self.eos), None)
                 if stop is not None:
                     generated = generated[: stop + 1]

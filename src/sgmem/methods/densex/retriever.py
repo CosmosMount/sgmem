@@ -82,7 +82,6 @@ class PropositionRetriever:
         scores = self._scores(query, top_k, asking_user_id)
         parent_scores = np.maximum.reduceat(scores, self.offsets[:-1])
         hits = []
-        # 取负数后升排即降分排序。stable 使父消息同分时保持输入顺序。段内 argmax 同分取首个命题。
         for index in np.argsort(-parent_scores, kind="stable")[:top_k]:
             start, end = self.offsets[index : index + 2]
             ordinal = int(np.argmax(scores[start:end]))

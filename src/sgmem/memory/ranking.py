@@ -104,11 +104,10 @@ class PairedMemoryRetriever:
                 if scope and actor:
                     matched.append(position)
 
-        # RRF 按 1/(60 + 名次) 汇合基础与匹配子序列，同分按基础位置。无匹配时沿用基础分数和顺序。
+        # Keep the baseline scores and order if no metadata matches.
         ids = list(raw)
         if matched:
             order, scores = reciprocal_rank_fusion({"base": range(len(ids)), "metadata": matched})
-            # order 是融合后的“池内位置”序列，通过 ids[pos] 转回权威消息 ID。
             meta_scores = {ids[pos]: scores[pos] for pos in order}
         else:
             meta_scores = {message_id: hit["score"] for message_id, hit in raw.items()}

@@ -56,7 +56,7 @@ def make_split(benchmark: Path, domains: list[str], seed: int, dev_fraction: flo
     """Deterministic question-level stratification; does not claim dialogue independence."""
     if not 0 < dev_fraction < 1:
         raise ValueError("dev fraction must be between 0 and 1")
-    # 两部分共享历史对话；这是题目级留出，不能解释为独立对话间泛化。
+    # Hold out questions while keeping the same dialogue corpus in both splits.
     rng = random.Random(seed)
     splits: dict[str, list[dict]] = {"dev": [], "test": []}
     for domain in domains:
@@ -170,7 +170,6 @@ def _build_manifest(args, benchmark, questions_by_cell, expected, *, direct):
         replay, provenance, context_sources = load_rankings(
             args.precomputed, args.method, benchmark, expected, args.top_k
         )
-        # context_sources[domain] 保存权威原消息，用于稍后的 token 预算和来源核对。
         manifest["precomputed"] = provenance
         manifest["retrieval_timing"] = "Precomputed ranking lookup, excluding upstream retrieval"
     return manifest, (agent_system, judge_system), replay, context, context_sources

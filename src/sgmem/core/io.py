@@ -110,7 +110,6 @@ def git_info(path: Path) -> dict:
 
 def read_checkpoint(path: Path) -> list[dict]:
     """Recover only an incomplete final write, preserving the discarded bytes."""
-    # 不负责判定题号/方法是否属于当前实验，语义身份由 run 随后验证。
     if not path.exists():
         return []
     raw = path.read_bytes()

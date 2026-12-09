@@ -1,8 +1,5 @@
 """Run one memory-pipeline GPU stage with a per-stage watchdog."""
 
-# Part 3 扩展实验的 GPU 调度与成本记录。负责选卡、等待、阶段超时和资源落账。
-# 真正的建库或 QA 命令从 -- 后传入；预算目录可用于恢复时追查每次失败尝试。
-
 import argparse
 import json
 import math
@@ -18,7 +15,6 @@ from sgmem.core.io import write_json_atomic
 
 
 def select_gpu(rows, occupied, minimum):
-    # 达到显存门槛后，优先无计算进程的卡，再比较空闲显存和利用率。
     eligible = [row for row in rows if row["free_mib"] >= minimum]
     eligible.sort(key=lambda row: (row["uuid"] in occupied, -row["free_mib"], row["utilization"]))
     return eligible[0] if eligible else None
@@ -42,7 +38,6 @@ def available_gpu(minimum):
 
 
 def used_seconds(rows):
-    # 非法时长或重复标签意味着账目无法可靠累计，需要先核对原始阶段。
     values = [row["wall_seconds"] for row in rows]
     if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in values):
         raise ValueError("Invalid GPU ledger duration; reconcile it before another stage")
@@ -78,7 +73,7 @@ def run(args):
     directory = args.budget_dir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     ledger, active = directory / "budget.jsonl", directory / "active-stage.json"
-    # 文件锁只保护同一 budget-dir 的调度者；它不是跨用户的集群 GPU 预留系统。
+    # This lock coordinates only runs that share the budget directory.
     with (directory / "budget.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if active.exists():
@@ -87,8 +82,6 @@ def run(args):
         if any(row["label"] == args.label for row in rows):
             raise ValueError("Stage label already used; retries need separate resource records")
         used = used_seconds(rows)
-        # max-hours 是单阶段时限，total-hours 是可选的累计上限，单位均为小时。
-        # 重试使用新标签，从而保留失败运行已经消耗的资源。
         round_limit = args.total_hours * 3600 if args.total_hours is not None else None
         remaining = round_limit - used if round_limit is not None else None
         limit = min(remaining, args.max_hours * 3600) if remaining is not None else args.max_hours * 3600
@@ -97,8 +90,7 @@ def run(args):
         log_path = directory / f"{args.label}.log"
         if log_path.exists():
             raise FileExistsError(f"Refusing to overwrite stage log: {log_path}")
-        # 两次查询确认同一张卡仍满足门槛，减少启动前状态变化的影响。
-        # 等卡期间尚未开始计入本阶段占卡时间。
+        # Recheck the same GPU after a short delay to reduce races before launch.
         while True:
             gpu = available_gpu(args.min_free_mib)
             if gpu:
@@ -119,7 +111,6 @@ def run(args):
             "remaining_before_seconds": remaining,
         }
         write_json_atomic(active, record, ensure_ascii=True)
-        # 将物理 GPU 映射给子进程后，子进程通常通过 cuda:0 访问这张可见卡。
         environment = {
             **os.environ,
             "CUDA_VISIBLE_DEVICES": gpu["index"],
@@ -142,8 +133,7 @@ def run(args):
                 write_json_atomic(active, record, ensure_ascii=True)
                 code = process.wait()
         finally:
-            # 若监督中的进程仍存活，就终止其进程组；随后落账再撤销 active 标记。
-            # 若监督进程被强杀，残留 active 文件会阻止下一次静默覆盖这段账目。
+            # A hard kill leaves the active marker for the next run to reconcile.
             if process is not None and process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
                 try:

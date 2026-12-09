@@ -40,7 +40,7 @@ def snapshot_json(value):
 
 
 def source_instant(timestamp):
-    # 比较的是 UTC 时间点。无时区的基准时间按 UTC 解读，相同时刻不建立更新关系。
+    # Interpret benchmark timestamps without a timezone as UTC.
     if timestamp.endswith("Z"):
         timestamp = timestamp[:-1] + "+00:00"
     instant = datetime.fromisoformat(timestamp)

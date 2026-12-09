@@ -55,10 +55,8 @@ def load_messages(path: str | Path) -> list[dict[str, Any]]:
                     "topic": message.get("topic"),
                 }
             )
-    # 与官方加载顺序一致。检索分数相同时，稳定排序会使用这一原始顺序。
+    # Match the benchmark's string sort order, which also breaks retrieval score ties.
     messages.sort(key=lambda m: (m["group"], m["timestamp"] or "", m["id"]))
-    # 排序键依次比较群组、原时间戳字符串、消息ID；缺时间戳用空串，因此同群排在有时间前面。
-    # 这里没有把时间解析为 datetime，不能把该排序当成任意时区字符串的通用时间比较器。
     return messages
 
 

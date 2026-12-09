@@ -59,7 +59,6 @@ class LocalQwenSummarizer:
         self.truncated_response = None
 
     def __call__(self, context, max_tokens):
-        # build.py 的 summarize 回调传入簇拼接文本，返回实际摘要并记录有效用量和首个截断响应。
         self.last_usage = None
         self.last_response = None
         self.truncated_response = None

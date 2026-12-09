@@ -1,10 +1,5 @@
 """Run retrieval methods with shared local Qwen answering and evaluation."""
 
-# Part 1 / Part 3 的正式本地 QA 入口，同时产生 Part 2 分析所需的逐题记录。
-# main 先固定题目与模型身份，再创建 DirectClient，逐方法调用同一个 runner.run。
-# 重要输出依次是 run-config.json、generation-audit.jsonl 和各方法目录下的
-# predictions.jsonl / metrics.json。建库与离线排名由各记忆方法另行完成。
-
 import argparse
 import hashlib
 import importlib.metadata as metadata
@@ -97,8 +92,6 @@ def _validate_args(parser, args):
         parser.error("Question sharding requires --full")
     if not args.full and args.partition in ("test", "all"):
         parser.error("Small pilots use dev; select --full to run test or all")
-    # 小样本默认只用 dev；--full 默认包含两部分，冻结 test 时需显式指定 --partition test。
-    # limit 是每个领域×题型的题数上限。seed 控制生成，题目归属来自已有 split。
     args.partition = args.partition or ("all" if args.full else "dev")
     args.split = str(Path(args.split).resolve())
     for path in (args.model, args.embedding_model):
@@ -115,8 +108,7 @@ def _validate_args(parser, args):
 def _record_model_files(details, args):
     details["model_files"] = {}
     for label, folder in [("qa", Path(args.model)), ("embedding", Path(args.embedding_model))]:
-        # JSON 配置计算内容哈希，权重此处记录文件大小；文件大小不等于完整权重哈希。
-        # hybrid 的 E5 safetensors 另外在前面的 embedding_sha 分支核对固定内容摘要。
+        # Hash model configs and record weight sizes. The hybrid E5 weight digest is checked separately.
         details["model_files"][label] = {
             "configuration_sha256": model_fingerprint(folder, {".json"}),
             "weight_sizes": {
@@ -146,20 +138,17 @@ def _record_resources(details, device, started, cpu_started, torch):
         }
     )
     details["wall_seconds"] = sum(s["wall_seconds"] for s in details["sessions"])
-    # 多次恢复的 sessions 累加；CPU 进程时间与单卡占用墙钟是两个指标。
     details["cpu_seconds"] = sum(s["cpu_seconds"] for s in details["sessions"])
     if device == "cuda":
         details["sessions"][-1]["peak_allocated_gpu_bytes"] = torch.cuda.max_memory_allocated()
         details["sessions"][-1]["peak_reserved_gpu_bytes"] = torch.cuda.max_memory_reserved()
         for name in ("peak_allocated_gpu_bytes", "peak_reserved_gpu_bytes"):
-            # 峰值在会话之间取 max，不相加；allocated 是活跃张量，reserved 含缓存分配器预留。
             details[name] = max(s[name] for s in details["sessions"])
         details["gpu_name"] = torch.cuda.get_device_name()
         details["gpu_hours"] = details["wall_seconds"] / 3600
 
 
 def _run_methods(args, output, benchmark, split_path, details, clients):
-    # 每个方法必须完成同一组题目，才能汇总为一份配对比较。
     paired_ids = None
     summary = {}
     for method in args.methods:
@@ -204,10 +193,7 @@ def _run_methods(args, output, benchmark, split_path, details, clients):
                 "files": details["model_files"],
             },
         )
-        # 离线记忆方法带入预计算排名；在线方法由 runner 调用实际检索器。
         run_path = run(config, stage_clients=clients)
-        # runner 返回目录；这里读取它实际写出的 metrics/predictions，
-        # 核验 complete 与逐题键，再把该方法放入 benchmark-summary。
         metrics = json.loads((run_path / "metrics.json").read_text(encoding="utf-8"))
         if metrics["overall"]["errors"] or not metrics["complete"]:
             raise RuntimeError(f"{method} is incomplete; see predictions.jsonl")
@@ -218,7 +204,6 @@ def _run_methods(args, output, benchmark, split_path, details, clients):
                 raise ValueError(f"Duplicate prediction for {qid}")
             ids.add(qid)
         if len(ids) != metrics["expected_questions"] or (paired_ids is not None and ids != paired_ids):
-            # 第一种方法建立 paired_ids 参照；后续方法即使题数相同也必须逐个题号相同。
             raise ValueError("Paired methods have incomplete or unequal question coverage")
         paired_ids = ids
         summary[method] = metrics
@@ -230,7 +215,6 @@ def run_command(parser, args):
     source = git_info(PROJECT_ROOT)
     benchmark = PROJECT_ROOT / "external/GroupMemBench"
     frozen_path = Path(args.split)
-    # 先按公布划分选领域和题型，再做分片。不同卡拿到的题目互斥，dev/test 身份固定。
     full_split = load_frozen_split(frozen_path, benchmark, args.domains, args.categories)
     scope = full_split
     if args.partition != "all":
@@ -239,7 +223,6 @@ def run_command(parser, args):
     split = shard_split(scope, args.shard_index, args.shards)
     if not (split["dev"] or split["test"]):
         parser.error("No questions in this shard; reduce --shards or change the selection")
-    # 完整运行要求项目和基准都有可追溯提交。参数校验在模型加载前完成。
     if args.full and (not source["commit"] or source["status"] or git_info(benchmark)["status"]):
         parser.error("Full runs require a committed, clean project and benchmark")
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -250,7 +233,6 @@ def run_command(parser, args):
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable; select --device cpu or a GPU environment")
     embedding_sha = None
-    # hybrid 对照必须使用冻结的 E5 权重。revision 描述来源，权重哈希核对本地内容。
     if any(method.startswith("hybrid") for method in args.methods):
         embedding_sha = file_sha256(Path(args.embedding_model) / "model.safetensors")
         if args.embedding_revision != E5_REVISION or embedding_sha != E5_WEIGHTS:
@@ -259,8 +241,6 @@ def run_command(parser, args):
     torch.set_num_interop_threads(1)
     output.mkdir(parents=True, exist_ok=args.resume)
     started = time.perf_counter()
-    # 结果追溯从此清单开始。非思考模式、温度和输出长度同时作用于各方法，
-    # 报告中的差异才能对应检索条件；具体是否可复现还要核对软件与模型文件。
     details = {
         "purpose": f"full selected benchmark ({args.partition})"
         if args.full
@@ -291,8 +271,7 @@ def run_command(parser, args):
     details["tracked_patch_sha256"] = hashlib.sha256(patch).hexdigest()
     config_path = output / "run-config.json"
     split_path = output / "split.json"
-    # 续跑复核参数、源码、软件、权重身份与实际题号。
-    # 即使改动仅为注释，源码哈希也会变化，旧检查点需用原始提交恢复。
+    # Source digests include comments, so resume from the original checkout.
     if args.resume:
         previous = json.loads(config_path.read_text(encoding="utf-8"))
         for key in (
@@ -340,8 +319,7 @@ def run_command(parser, args):
         write_json_atomic(output / "benchmark-summary.json", summary)
         details["finished"] = True
     finally:
-        # 即便中断也记录本次占用时间，续跑累加 sessions。GPU-hours 按单卡墙钟
-        # 时间计算；若外层 GPU 调度账本已包含此 run，总账应择一统计，避免重复。
+        # The outer GPU ledger may already include this session's wall time.
         _record_resources(details, args.device, started, cpu_started, torch)
         write_json_atomic(config_path, details)
     print(f"Baselines complete: {output} ({details['wall_seconds']:.1f}s)", flush=True)

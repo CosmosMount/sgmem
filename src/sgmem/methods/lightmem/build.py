@@ -311,7 +311,7 @@ def _ingestion_checkpoint(path, memory, rows, ingestion=None):
             "metrics": metrics,
             "points": [{"id": point["id"], "payload": point["payload"]} for point in points],
         }
-        # 两个矩阵都是 M×384。vectors 用于原样重放插入，stored 是 Qdrant 归一化后的校验基准。
+        # Save the insertion vectors for replay and Qdrant's normalized vectors for verification.
         vectors = np.asarray([vector for _, vector in insertions], dtype=np.float32).reshape(-1, DIMENSIONS)
         stored = np.asarray([point["vector"] for point in points], dtype=np.float32).reshape(-1, DIMENSIONS)
         write_npz_atomic(path, vectors=vectors, stored_vectors=stored, metadata=snapshot_json(metadata))
@@ -334,7 +334,7 @@ def _ingestion_checkpoint(path, memory, rows, ingestion=None):
     if memory.embedding_retriever.get_all():
         raise ValueError("Restore a LightMem pre-sleep checkpoint only into an empty store")
     if points:
-        # 按相同顺序从原向量重建空库，避免同分近邻的入库顺序改变 sleep 队列。
+        # Preserve insertion order so tied neighbors enter the sleep queue consistently.
         memory.embedding_retriever.insert(
             vectors=vectors.tolist(),
             payloads=[point["payload"] for point in points],
@@ -344,7 +344,6 @@ def _ingestion_checkpoint(path, memory, rows, ingestion=None):
     restored = np.asarray([actual[identity]["vector"] for identity in ids], dtype=np.float32).reshape(
         -1, DIMENSIONS
     )
-    # 按原 ID 序列提取回放结果。精确相等才证明同一批点使用了相同存储分数基础。
     if not np.array_equal(stored, restored):
         raise ValueError("LightMem restored vectors differ from the pre-sleep store")
     _snapshot(memory, channel)
@@ -367,7 +366,6 @@ def _build_group(memory, rows, score_threshold, checkpoint):
     events = memory.manager.events
 
     started = perf_counter()
-    # 对每条较新事实，用严格早于其时间的过滤条件查同群近邻，最多查 20、留 10 条旧目标。
     build_update_queues(memory.embedding_retriever)
     queue_seconds = perf_counter() - started
 

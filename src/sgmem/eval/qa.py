@@ -128,7 +128,6 @@ def summarize(records: list[dict]) -> dict:
             "accuracy": correct / total if total and not failed else None,
         }
 
-    # 同一批记录分别按题型、领域、dev/test 归属统计，避免混用不同分母。
     groups = defaultdict(list)
     domains = defaultdict(list)
     partitions = defaultdict(list)

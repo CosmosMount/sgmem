@@ -48,7 +48,6 @@ class BM25ReplyRetriever(BM25Retriever):
         for i in indices:
             passage = content_text(self.messages[i])
             parent = self.parents[i]
-            # 父节点已在建图时做过可见性与同群检查，最终命中仍通过行号指向原消息。
             if include_parent and parent is not None:
                 passage += "\nParent: " + content_text(self.messages[parent])
             texts.append(PASSAGE_PREFIX + passage)
@@ -82,7 +81,6 @@ class BM25ReplyRetriever(BM25Retriever):
                             consider((seed, via, target))
 
         base_set = set(base)
-        # tuple 先比较负分以实现 BM25 降序，同分优先已有命中（False 在 True 前），
         linked = sorted(paths, key=lambda i: (-scores[i], i not in base_set, len(paths[i]), i))
         extras = [i for i in linked if i not in base_set][: len(base)]
         pool = base + extras
@@ -91,7 +89,7 @@ class BM25ReplyRetriever(BM25Retriever):
         rerank_scores = {}
         if rank_replies is not None and len(eligible) > 1:
             rerank_scores = rank_replies(query, eligible)
-            eligible.sort(key=rerank_scores.__getitem__, reverse=True)  # E5 同分沿用词法顺序。
+            eligible.sort(key=rerank_scores.__getitem__, reverse=True)  # Break E5 ties by lexical rank.
         chosen = eligible[:slots]
         fillers = [i for i in base[cut:] if i not in chosen][: slots - len(chosen)]
         keep = protected.union(chosen, fillers)
