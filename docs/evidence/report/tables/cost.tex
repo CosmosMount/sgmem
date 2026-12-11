@@ -1,7 +1,8 @@
-\begin{table}[t]
-\caption{Non-overlapping GPU-hour accounting (verified lower bound: 102.70 GPU-h) and offline build costs. Note: the two left-hand views partition the same 102.70 GPU-h total and must not be summed. The non-zero-exit figure is an overlapping subset.}
+\begin{table}[!htbp]
+\caption{Non-overlapping GPU-hour accounting (verified lower bound: 102.70 GPU-h) and offline build scale. The two left-hand views partition the exact same 102.70 GPU-h total and must not be summed; non-zero-exit stages form an overlapping subset.}
 \label{tab:cost}
 \centering\footnotesize
+\renewcommand{\arraystretch}{1.08}
 \setlength{\tabcolsep}{4pt}
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.18in}r>{\raggedright\arraybackslash}p{1.02in}r>{\raggedright\arraybackslash}X@{}}
 \toprule
@@ -12,9 +13,9 @@ Frozen test runs (Hybrid/DenseX/Hippo) & 10.83 & Dense X (all stages) & 8.95 & 5
 Dev QA \& exploratory evaluation & 15.10 & RAPTOR (all stages) & 4.46 & 139k leaves + 12.5k summaries; 10.6M tokens \\
 Pilots, debugging \& preflight & 2.41 & HippoRAG 2 (all stages) & 31.33 & Full OpenIE + PPR (dedup build tokens N/A) \\
 Offline build, recovery \& mixed export & 70.77 & LightMem (all stages) & 43.23 & 127k post-sleep facts; 99.3M tokens \\
-& & Shared memory pilots & 1.38 & --- \\
+ &  & Shared memory pilots & 1.38 & Shared pilots and cost checks \\
 \midrule
-\textbf{Total Recorded Lower Bound} & \textbf{102.70} & \emph{Subset: 20 non-zero exit stages} & \emph{26.44} & \emph{All 10,016 saved QA records: 0 errors, 0 unclear} \\
+\textbf{Total Recorded Lower Bound} & \textbf{102.70} & \emph{Subset: 20 non-zero-exit stages} & \emph{26.44} & \emph{All 10,016 saved QA records: 0 errors, 0 unclear} \\
 \bottomrule
 \end{tabularx}
 \end{table}

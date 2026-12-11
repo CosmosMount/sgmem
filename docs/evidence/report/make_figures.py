@@ -1,4 +1,4 @@
-"""Render the four report PDFs from the adjacent verified figure data."""
+"""Render four vector figures from the adjacent report evidence snapshot."""
 
 import json
 from pathlib import Path
@@ -7,29 +7,37 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Rectangle
 from matplotlib.ticker import NullLocator, PercentFormatter, ScalarFormatter
 
 
 REPORT = Path(__file__).resolve().parent
 WIDTH = 5.5
+BLUE = "#0B6FA4"
+MINT = "#1B9E77"
+ORANGE = "#D96B27"
+RED = "#B91C1C"
 SLATE = "#64748B"
-TEAL = "#0F766E"
-AMBER = "#D97706"
+LIGHT = "#CBD5E1"
+DARK_SLATE = "#334155"
+BASE = "#94A3B8"
 NAVY = "#1E293B"
-GRAY = "#CDD5DE"
+SECONDARY = "#475569"
 GRID = "#E2E8F0"
+BLUE_BG = "#F4F8FB"
+ORANGE_BG = "#FDF6F0"
+GRAY_BG = "#F8FAFC"
+MINT_BG = "#F0FAF7"
 
 plt.rcParams.update({
     "font.family": "DejaVu Sans",
-    "font.size": 8,
-    "axes.labelsize": 8,
+    "font.size": 7.4,
     "axes.labelcolor": NAVY,
-    "axes.edgecolor": SLATE,
-    "axes.linewidth": 0.55,
+    "axes.edgecolor": SECONDARY,
+    "axes.linewidth": 0.75,
     "axes.axisbelow": True,
     "text.color": NAVY,
-    "xtick.color": NAVY,
+    "xtick.color": SECONDARY,
     "ytick.color": NAVY,
     "pdf.fonttype": 42,
 })
@@ -40,244 +48,310 @@ def axes_at(fig, left, bottom, width, height):
     return fig.add_axes([left / WIDTH, bottom / page_height, width / WIDTH, height / page_height])
 
 
-def page_text(fig, x, y, label, **kwargs):
-    fig.text(x / WIDTH, y / fig.get_figheight(), label, va="center", **kwargs)
+def canvas(fig):
+    ax = fig.add_axes([0, 0, 1, 1], xlim=(0, WIDTH), ylim=(0, fig.get_figheight()))
+    ax.set_axis_off()
+    return ax
 
 
-def panel_heading(fig, x, text):
-    page_text(fig, x, fig.get_figheight() - 0.10, text, fontsize=9, weight="bold")
+def card(ax, x, y, width, height, *, fill="white", edge=LIGHT, radius=0.055):
+    ax.add_patch(FancyBboxPatch(
+        (x, y), width, height, boxstyle=f"round,pad=0,rounding_size={radius}",
+        facecolor=fill, edgecolor=edge, linewidth=0.75,
+    ))
 
 
-def bar_axes(ax, labels, ticks):
-    ax.set_ylim(len(labels) - 0.48, -0.52)
+def text(ax, x, y, label, **style):
+    ax.text(x, y, label, va="center", **style)
+
+
+def heading(ax, x, y, label):
+    text(ax, x, y, label, fontsize=8.5, weight="bold")
+
+
+def arrow(ax, start, end, *, color=SLATE, dashed=False):
+    ax.add_patch(FancyArrowPatch(
+        start, end, arrowstyle="-|>", mutation_scale=6, linewidth=0.75,
+        shrinkA=0, shrinkB=0, color=color, linestyle="--" if dashed else "-",
+    ))
+
+
+def bar_axes(ax, labels, ticks, limits):
+    ax.set_ylim(len(labels) - 0.5, -0.5)
     ax.set_yticks(range(len(labels)), labels)
     ax.set_xticks(ticks)
-    ax.tick_params(axis="y", length=0, pad=4)
-    ax.tick_params(axis="x", width=0.55, length=2, pad=3)
+    ax.set_xlim(*limits)
+    ax.tick_params(axis="y", length=0, pad=3)
+    ax.tick_params(axis="x", width=0.75, length=2, pad=2)
     ax.spines[["top", "right", "left"]].set_visible(False)
-    ax.grid(axis="x", color=GRID, linewidth=0.55)
+    ax.grid(axis="x", color=GRID, linewidth=0.5, zorder=0)
 
 
 def save(fig, name):
-    fig.savefig(REPORT / "fig" / f"{name}.pdf", metadata={"CreationDate": None})
+    fig.savefig(REPORT / "fig" / f"{name}.pdf", dpi=300, metadata={"CreationDate": None})
     plt.close(fig)
 
 
-def failure_taxonomy(data):
-    fig = plt.figure(figsize=(WIDTH, 2.2))
-    panel_heading(fig, 0.06, "Primary failure labels")
-    panel_heading(fig, 3.03, "Failure stages")
-    labels, counts = zip(*data["primary_failures"])
+def failure_audit(data):
+    fig = plt.figure(figsize=(WIDTH, 1.90))
+    frame = canvas(fig)
     total = data["failure_sample_n"]
+    heading(frame, 0.04, 1.81, f"(a) Primary Failure Taxonomy (n={total})")
+    heading(frame, 3.21, 1.81, "(b) Failure Stages & Reply Ceiling")
+
+    labels, counts = zip(*data["primary_failures"])
     structural = sum(counts[:6])
-    page_text(fig, 0.21, 1.90, f"Structural: {structural}/{total} ({structural / total:.1%})", color=TEAL)
+    text(frame, 0.16, 1.61, f"Structural F1–F6: {structural}/{total} ({structural / total:.1%})",
+         color=BLUE, weight="bold")
+    left = axes_at(fig, 1.52, 0.205, 1.61, 1.30)
+    bar_axes(left, [""] * len(labels), [0, 5, 10], (0, 17))
+    left.barh(range(len(labels)), counts, height=0.65, color=[BLUE] * 6 + [SLATE, ORANGE, LIGHT])
+    for row, (label, count) in enumerate(zip(labels, counts)):
+        left.text((0.16 - 1.52) / 1.61, row, label, transform=left.get_yaxis_transform(),
+                  va="center", color=BLUE if row < 6 else NAVY)
+        left.annotate(f"{count} ({count / total:.1%})", (count, row), xytext=(3, 0),
+                      textcoords="offset points", va="center")
+    # Bracket the first six rows, independent of their bar lengths.
+    left.plot([-0.884, -0.906, -0.906, -0.884], [-0.42, -0.42, 5.42, 5.42],
+              transform=left.get_yaxis_transform(), clip_on=False, color=BLUE, linewidth=0.65)
 
-    left = axes_at(fig, 1.71, 0.27, 1.11, 1.52)
-    bar_axes(left, [""] * len(labels), [0, 5, 10])
-    left.set_xlim(0, 12.5)
-    left.barh(range(len(labels)), counts, height=0.63, color=[TEAL] * 6 + [SLATE, AMBER, GRAY])
-    for i, (label, count) in enumerate(zip(labels, counts)):
-        left.text(-1.34, i, label, transform=left.get_yaxis_transform(),
-                  va="center", color=TEAL if i < 6 else NAVY)
-        left.annotate(str(count), (count, i), xytext=(3, 0), textcoords="offset points", va="center")
-    # The bracket encompasses only F1–F6, including the zero-count label.
-    left.plot([-1.39, -1.44, -1.44, -1.39], [-0.41, -0.41, 5.42, 5.42],
-              transform=left.get_yaxis_transform(), clip_on=False, color=TEAL, linewidth=0.9)
+    colors = [BLUE, ORANGE, SLATE, LIGHT]
+    stage_left, stage_width = 3.21, 2.24
+    position = stage_left
+    for i, ((label, count), color) in enumerate(zip(data["failure_stages"], colors)):
+        column, row = divmod(i, 2)
+        x = stage_left + 1.16 * column
+        y = 1.57 - 0.15 * row
+        frame.add_patch(Rectangle((x, y - 0.028), 0.057, 0.057, facecolor=color, edgecolor="none"))
+        short_label = "Eval" if label == "Evaluation" else label
+        text(frame, x + 0.087, y, f"{short_label} {count} ({count / total:.1%})", fontsize=7.2)
+        segment = stage_width * count / total
+        frame.add_patch(Rectangle((position, 1.16), segment, 0.142,
+                                  facecolor=color, edgecolor="white", linewidth=0.6))
+        position += segment
 
-    right = axes_at(fig, 3.75, 0.27, 1.66, 1.52)
-    stages, stage_counts = zip(*data["failure_stages"])
-    bar_axes(right, stages, [0, 5, 10, 15])
-    right.set_xlim(0, 22.5)
-    right.barh(range(len(stages)), stage_counts, height=0.52, color=[TEAL, AMBER, SLATE, GRAY])
-    for i, count in enumerate(stage_counts):
-        right.annotate(f"{count} ({count / total:.1%})", (count, i), xytext=(3, 0),
-                       textcoords="offset points", va="center")
-    save(fig, "failure_taxonomy")
+    audited_n, audited_top10, audited_two_hop = data["reply_ceiling"]["audited"]
+    bm25_n, bm25_top10, bounded_top10 = data["reply_ceiling"]["bm25"]
+    qa_delta = data["reply_ceiling"]["qa_correct_delta"]
+    card(frame, 3.21, 0.67, 2.24, 0.37, fill=BLUE_BG)
+    text(frame, 3.31, 0.927, f"{audited_n} audited targets", weight="bold")
+    text(frame, 3.31, 0.782, f"Top-10 {audited_top10}  →  2-hop {audited_two_hop}", color=BLUE)
+    card(frame, 3.21, 0.205, 2.24, 0.37, fill=GRAY_BG)
+    text(frame, 3.31, 0.462, f"{bm25_n} BM25 targets", weight="bold")
+    text(frame, 3.31, 0.317, f"Top-10 {bm25_top10}  →  Bounded {bounded_top10}  →  QA Δ {qa_delta:+d}",
+         color=SECONDARY)
+    save(fig, "fig1_failure_audit")
 
 
-def groupmem_architecture():
-    fig = plt.figure(figsize=(WIDTH, 2.2))
-    ax = fig.add_axes([0, 0, 1, 1], xlim=(0, WIDTH), ylim=(0, 2.2))
-    ax.set_axis_off()
-    for x, right, title in [
-        (0.04, 1.14, "Input"), (1.36, 3.43, "Interchangeable paths"), (3.74, 5.46, "Shared contract"),
+def architecture():
+    fig = plt.figure(figsize=(WIDTH, 2.10))
+    ax = canvas(fig)
+
+    def badge(x, y, width, label, color, height=0.163):
+        card(ax, x, y, width, height, fill=color, edge=color, radius=0.043)
+        text(ax, x + width / 2, y + height / 2, label, ha="center",
+             fontsize=7.2, weight="bold", color="white", linespacing=1.02)
+
+    def centered(x, y, label, **style):
+        text(ax, x, y, label, ha="center", **style)
+
+    heading(ax, 0.05, 1.98, "Input")
+    badge(0.05, 1.676, 1.065, "30k\nMSGS/DOMAIN", DARK_SLATE, height=0.23)
+    card(ax, 0.05, 1.10, 1.065, 0.52)
+    centered(0.582, 1.482, "Domain Corpus", weight="bold")
+    centered(0.582, 1.257, "Normalized\n9 fields", color=SECONDARY, linespacing=1.06)
+    card(ax, 0.05, 0.28, 1.065, 0.66)
+    centered(0.582, 0.804, "Public Query", weight="bold")
+    centered(0.582, 0.51, "question\nasking_user_id\n(optional)", color=SECONDARY, linespacing=1.08)
+
+    heading(ax, 1.25, 1.98, "Interchangeable Paths")
+    card(ax, 1.25, 1.17, 2.65, 0.685, fill=BLUE_BG, edge=BLUE)
+    text(ax, 1.33, 1.724, "Online Paths", weight="bold", color=BLUE)
+    badge(2.63, 1.651, 1.19, "POOL-EXPANDING", BLUE)
+    for x, width, label in [
+        (1.33, 0.53, "BM25"), (1.92, 0.72, "E5-Dense"), (2.70, 1.12, "Bounded Reply"),
     ]:
-        ax.text(x, 2.10, title, fontsize=9, weight="bold", va="center")
-        ax.plot([x, right], [2.00, 2.00], color=GRID, linewidth=0.9)
+        card(ax, x, 1.427, width, 0.165, radius=0.033)
+        centered(x + width / 2, 1.51, label, fontsize=7.2)
+    card(ax, 1.31, 1.224, 2.53, 0.143, edge=BLUE, radius=0.026)
+    centered(2.575, 1.295, "Hybrid-meta · 3-List RRF, k=60, union ≤150",
+             fontsize=7.2, weight="bold", color=BLUE)
 
-    def box(x, y, width, height, *, fill="#F8FAFC", edge=GRAY):
-        ax.add_patch(FancyBboxPatch(
-            (x, y), width, height, boxstyle="round,pad=0.01,rounding_size=0.055",
-            facecolor=fill, edgecolor=edge, linewidth=0.7,
-        ))
+    card(ax, 1.25, 0.05, 2.65, 1.045, fill=ORANGE_BG, edge=ORANGE)
+    text(ax, 1.33, 0.978, "Offline Memory Families", weight="bold")
+    badge(2.97, 0.856, 0.85, "FIXED-POOL\nRERANK", ORANGE, height=0.219)
+    memory = [
+        (1.33, 0.603, "Dense X", "Propositions", "stripes"),
+        (2.60, 0.603, "RAPTOR", "Summary Tree", "tree"),
+        (1.33, 0.329, "LightMem", "Sleep LTM", "moon"),
+        (2.60, 0.329, "HippoRAG 2", "PPR Graph", "graph"),
+    ]
+    for x, y, name, description, icon in memory:
+        card(ax, x, y, 1.22, 0.232, edge=ORANGE, radius=0.038)
+        memory_icon(ax, x + 0.125, y + 0.116, icon)
+        text(ax, x + 0.23, y + 0.170, name, fontsize=7.2, weight="bold")
+        text(ax, x + 0.23, y + 0.062, description, fontsize=7.2, color=SECONDARY)
+    card(ax, 1.31, 0.096, 2.53, 0.159, edge=ORANGE, radius=0.031)
+    centered(2.575, 0.175, "Source Projection (Top-50) → Fixed-Pool Meta RRF", fontsize=7.2)
+    for x in (1.94, 3.21):
+        ax.plot([x, x], [0.329, 0.255], color=ORANGE, linewidth=0.7)
 
-    def center(x, y, label, **kwargs):
-        ax.text(x, y, label, ha="center", va="center", **kwargs)
+    badge(4.06, 1.884, 1.39, "SHARED CONTRACT", MINT)
+    card(ax, 4.06, 1.205, 1.39, 0.60, fill=MINT_BG, edge=MINT)
+    centered(4.755, 1.644, "Top-10 Unique\nSource Messages", weight="bold", linespacing=1.05)
+    centered(4.755, 1.365, "[user / channel /\nphase / ts]", fontsize=7.2, linespacing=1.03)
+    card(ax, 4.06, 0.687, 1.39, 0.37, fill=MINT_BG, edge=MINT)
+    centered(4.755, 0.872, "Qwen3-8B Answer\n512 tok", weight="bold", linespacing=1.05)
+    arrow(ax, (4.755, 1.205), (4.755, 1.057), color=MINT)
+    card(ax, 4.06, 0.154, 0.86, 0.37, fill=MINT_BG, edge=MINT)
+    centered(4.49, 0.397, "Qwen3-8B", fontsize=7.2, weight="bold")
+    centered(4.49, 0.282, "Judge · 256 tok", fontsize=7.2)
+    arrow(ax, (4.49, 0.687), (4.49, 0.524), color=MINT)
+    centered(5.204, 0.466, "Gold\nAnswer", fontsize=7.2, weight="bold", color=RED, linespacing=1.01)
+    centered(5.204, 0.279, "judge only", fontsize=7.2, color=SECONDARY)
+    arrow(ax, (5.440, 0.177), (4.924, 0.177), color=RED, dashed=True)
 
-    def arrow(x0, y0, x1, y1):
-        ax.add_patch(FancyArrowPatch(
-            (x0, y0), (x1, y1), arrowstyle="-|>", mutation_scale=7,
-            linewidth=0.85, shrinkA=0, shrinkB=0, color=SLATE,
-        ))
-
-    box(0.04, 1.15, 1.07, 0.74)
-    center(0.575, 1.75, "Domain corpus", weight="bold")
-    center(0.575, 1.47, "30k normalized\nmessages with\npublic metadata")
-    box(0.04, 0.29, 1.07, 0.70)
-    center(0.575, 0.85, "Public query", weight="bold")
-    center(0.575, 0.58, "question\nasking_user_id\n(optional)")
-
-    box(1.36, 1.13, 2.07, 0.76)
-    center(2.395, 1.77, "Online paths", weight="bold")
-    center(2.395, 1.60, "BM25 · E5-Dense · Bounded Reply")
-    center(2.395, 1.40, "Hybrid + Scoped Meta Branch", weight="bold", color=TEAL)
-    center(2.395, 1.24, "Pool-Expanding RRF ($k=60$)", color=TEAL)
-
-    box(1.36, 0.06, 2.07, 1.00)
-    center(2.395, 0.96, "Offline memory paths", weight="bold")
-    center(1.89, 0.745, "Dense X\n(Propositions)", linespacing=1.04)
-    center(2.90, 0.745, "RAPTOR\n(Summary Tree)", linespacing=1.04)
-    center(1.89, 0.495, "LightMem\n(Sleep LTM)", linespacing=1.04)
-    center(2.90, 0.495, "HippoRAG 2\n(PPR Graph)", linespacing=1.04)
-    arrow(2.395, 0.407, 2.395, 0.329)
-    center(2.395, 0.19, "Source Projection (Top-50)\n+ Fixed-Pool Meta Rerank",
-           weight="bold", color=TEAL, linespacing=1.04)
-
-    # Both inputs feed either retrieval path, and both paths feed the same QA contract.
-    ax.plot([1.12, 1.22, 1.22, 1.12], [1.52, 1.52, 0.64, 0.64], color=SLATE, linewidth=0.85)
-    arrow(1.22, 1.52, 1.35, 1.52)
-    arrow(1.22, 0.64, 1.35, 0.64)
-    ax.plot([3.44, 3.58, 3.58], [0.19, 0.19, 1.66], color=SLATE, linewidth=0.85)
-    ax.plot([3.44, 3.58], [1.66, 1.66], color=SLATE, linewidth=0.85)
-    arrow(3.58, 1.66, 3.73, 1.66)
-
-    box(3.74, 1.27, 1.72, 0.62, fill="#F0F8F7", edge=TEAL)
-    center(4.60, 1.74, "Top-10 unique\nsource messages", weight="bold")
-    center(4.60, 1.43, "[user / channel /\ntimestamp / …]", linespacing=1.04)
-    arrow(4.38, 1.26, 4.38, 1.13)
-    box(3.74, 0.67, 1.28, 0.45)
-    center(4.38, 0.895, "Qwen3-8B Answer\n512 tokens")
-    arrow(4.38, 0.66, 4.38, 0.56)
-    box(3.74, 0.10, 1.28, 0.45)
-    center(4.38, 0.325, "Qwen3-8B Judge\n256 tokens")
-    center(5.28, 0.42, "Gold\nanswer")
-    arrow(5.41, 0.23, 5.03, 0.23)
-    save(fig, "groupmem_architecture")
+    # Orthogonal buses keep the paired inputs and either path's output aligned.
+    ax.plot([1.115, 1.177, 1.177, 1.115], [1.36, 1.36, 0.61, 0.61], color=SLATE, linewidth=0.75)
+    arrow(ax, (1.177, 1.36), (1.248, 1.36))
+    arrow(ax, (1.177, 0.61), (1.248, 0.61))
+    ax.plot([3.9, 3.98, 3.98, 3.9], [1.51, 1.51, 0.175, 0.175], color=SLATE, linewidth=0.75)
+    arrow(ax, (3.98, 1.51), (4.058, 1.51))
+    save(fig, "fig2_architecture")
 
 
-def test_results_and_churn(data):
-    fig = plt.figure(figsize=(WIDTH, 2.6))
-    panel_heading(fig, 0.06, f"Held-out test accuracy ($n={data['test_n']}$)")
-    panel_heading(fig, 2.92, "Hybrid-meta vs. Hybrid")
+def memory_icon(ax, x, y, kind):
+    if kind == "stripes":
+        for i, h in enumerate((0.07, 0.13, 0.095)):
+            ax.add_patch(Rectangle((x - 0.069 + i * 0.051, y - 0.065), 0.029, h,
+                                   facecolor=ORANGE, edgecolor="none"))
+    elif kind == "moon":
+        ax.add_patch(Circle((x, y), 0.065, facecolor=ORANGE, edgecolor="none"))
+        ax.add_patch(Circle((x + 0.028, y + 0.025), 0.061, facecolor="white", edgecolor="none"))
+    else:
+        points = [(x - 0.057, y - 0.045), (x + 0.059, y - 0.045), (x, y + 0.053)]
+        edges = [(0, 2), (1, 2)] if kind == "tree" else [(0, 1), (1, 2), (2, 0)]
+        for a, b in edges:
+            ax.plot([points[a][0], points[b][0]], [points[a][1], points[b][1]],
+                    color=ORANGE, linewidth=0.85)
+        for point in points:
+            ax.add_patch(Circle(point, 0.019, facecolor=ORANGE, edgecolor="none"))
 
-    left = axes_at(fig, 1.15, 0.40, 1.63, 1.89)
+
+def test_results(data):
+    fig = plt.figure(figsize=(WIDTH, 2.15))
+    frame = canvas(fig)
+    n = data["test_n"]
+    heading(frame, 0.04, 2.054, f"(a) Held-Out Test Accuracy (n={n})")
+    heading(frame, 2.95, 2.054, "(b) Hybrid-meta vs. Hybrid Flips")
+
+    left = axes_at(fig, 1.04, 0.35, 1.77, 1.52)
     labels, correct, metadata = zip(*data["test_accuracy"])
-    values = [100 * count / data["test_n"] for count in correct]
-    bar_axes(left, labels, [0, 10, 20, 30, 40])
-    left.set_xlim(0, 40)
+    values = [100 * count / n for count in correct]
+    colors = [BLUE if meta else BASE for meta in metadata]
+    colors[labels.index("BM25")] = DARK_SLATE
+    bar_axes(left, labels, [0, 10, 20, 30, 40], (0, 42))
     left.xaxis.set_major_formatter(PercentFormatter(100, decimals=0))
-    left.barh(range(len(labels)), values, height=0.72,
-              color=[TEAL if is_meta else SLATE for is_meta in metadata])
-    for i, (value, count) in enumerate(zip(values, correct)):
-        left.annotate(f"{value:.2f}% ({count})", (value, i), xytext=(-4, 0),
-                      textcoords="offset points", ha="right", va="center", color="white")
+    left.barh(range(len(labels)), values, height=0.72, color=colors)
+    left.axvline(values[labels.index("BM25")], color=BASE, linewidth=0.65,
+                 linestyle=(0, (2.6, 2.2)), zorder=3)
+    for row, (value, count, color) in enumerate(zip(values, correct, colors)):
+        left.annotate(f"{value:.2f}% ({count})", (value, row), xytext=(-3, 0),
+                      textcoords="offset points", ha="right", va="center",
+                      color=NAVY if color == BASE else "white")
 
-    right = axes_at(fig, 3.67, 0.40, 1.43, 1.89)
+    right = axes_at(fig, 3.59, 0.35, 1.55, 1.52)
     categories, gains, losses = zip(*data["test_churn"])
-    bar_axes(right, categories, [-10, 0, 10])
-    right.set_xlim(-12.8, 14.2)
+    bar_axes(right, categories, [-10, 0, 10], (-12.6, 13.5))
     rows = range(len(categories))
-    right.barh(rows, gains, height=0.61, color=TEAL)
-    right.barh(rows, [-loss for loss in losses], height=0.61, color=AMBER)
-    right.axvline(0, color=SLATE, linewidth=0.65)
-    page_text(fig, 5.31, 2.36, "Net Δ", ha="center", weight="bold")
-    for i, (gain, loss) in enumerate(zip(gains, losses)):
-        right.annotate(f"+{gain}", (gain, i), xytext=(2, 0),
-                       textcoords="offset points", va="center", color=TEAL)
-        right.annotate(f"−{loss}", (-loss, i), xytext=(-2, 0),
-                       textcoords="offset points", ha="right", va="center", color=NAVY)
+    right.barh(rows, gains, height=0.60, color=MINT)
+    right.barh(rows, [-loss for loss in losses], height=0.60, color=RED)
+    right.axvline(0, color=NAVY, linewidth=0.65)
+    text(frame, 5.29, 1.921, "Net Δ", ha="center", weight="bold")
+    for row, (gain, loss) in enumerate(zip(gains, losses)):
+        right.annotate(f"+{gain}", (gain, row), xytext=(2, 0), textcoords="offset points",
+                       va="center", color=SECONDARY)
+        right.annotate(f"−{loss}", (-loss, row), xytext=(-2, 0), textcoords="offset points",
+                       ha="right", va="center", color=SECONDARY)
         net = f"{gain - loss:+d}".replace("-", "−")
-        right.text(1.15, i, net, transform=right.get_yaxis_transform(),
-                   ha="center", va="center", weight="bold")
-    page_text(fig, 3.87, 0.08, "Losses", ha="center", weight="bold", color=NAVY)
-    page_text(fig, 4.93, 0.08, "Gains", ha="center", weight="bold", color=TEAL)
-    page_text(fig, 4.41, 0.08, "Questions", ha="center")
-    fig.add_artist(plt.Line2D([3.55 / WIDTH, 3.62 / WIDTH], [0.08 / 2.6] * 2,
-                              transform=fig.transFigure, color=AMBER, linewidth=3))
-    save(fig, "test_results_and_churn")
+        right.text((5.29 - 3.59) / 1.55, row, net, transform=right.get_yaxis_transform(),
+                   ha="center", va="center", weight="bold", color=BLUE if gain >= loss else RED)
+    loss_total, gain_total = sum(losses), sum(gains)
+    text(frame, 2.93, 0.090, f"Losses (−{loss_total})", color=RED, fontsize=7.2)
+    text(frame, 3.65, 0.090, "|", color=BASE, fontsize=7.2)
+    text(frame, 3.75, 0.090, f"Gains (+{gain_total})", color=MINT, fontsize=7.2)
+    text(frame, 4.40, 0.090, "|", color=BASE, fontsize=7.2)
+    text(frame, 4.5, 0.090, f"Net {gain_total - loss_total:+d} (p={data['test_churn_p']:.3f})", fontsize=7.2)
+    save(fig, "fig3_test_results")
 
 
-def quality_vs_cost(data):
-    fig = plt.figure(figsize=(WIDTH, 2.3))
-    panel_heading(fig, 0.06, "Quality and recorded compute")
-    panel_heading(fig, 2.98, f"{data['total_gpu_hours']:.2f} GPU-h by phase")
+def efficiency(data):
+    fig = plt.figure(figsize=(WIDTH, 2.10))
+    frame = canvas(fig)
+    heading(frame, 0.04, 2.00, "(a) Quality vs. Recorded Compute")
+    heading(frame, 2.91, 2.00, f"(b) {data['total_gpu_hours']:.2f} GPU-h by Execution Phase")
 
-    left = axes_at(fig, 0.49, 0.54, 2.25, 1.45)
+    left = axes_at(fig, 0.43, 0.39, 2.35, 1.47)
     left.set_xscale("log")
-    left.set_xlim(1.25, 47)
-    left.set_ylim(26, 37.6)
-    left.set_xticks([2, 5, 10, 30])
+    left.set_xlim(1.2, 60)
+    left.set_ylim(25, 36)
+    left.set_xticks([2, 5, 10, 30, 60])
     left.xaxis.set_major_formatter(ScalarFormatter())
     left.xaxis.set_minor_locator(NullLocator())
-    left.set_yticks([26, 28, 30, 32, 34, 36])
-    left.set_ylabel("Held-out test accuracy (%)", labelpad=1)
-    left.set_xlabel("Recorded GPU-h (log scale)", labelpad=1)
-    left.tick_params(length=2, width=0.55, pad=2)
+    left.set_yticks([25, 28, 31, 34, 36])
+    left.set_xlabel("Recorded GPU-hours", labelpad=1)
+    left.set_ylabel("Held-out Test Accuracy (%)", labelpad=1)
+    left.tick_params(length=2, width=0.75, pad=2)
     left.spines[["top", "right"]].set_visible(False)
-    left.grid(axis="y", color=GRID, linewidth=0.55)
-    left.axvspan(1.25, 3.65, color="#EEF7F6", zorder=0)
-    left.axvspan(6, 47, color="#FAF3E9", zorder=0)
-    left.text(0.025, 0.96, "Online paths", transform=left.transAxes, va="top")
-    left.text(0.98, 0.96, "Offline LLM builders", transform=left.transAxes, ha="right", va="top")
+    left.axvspan(1.2, 3.4, color=BLUE_BG, zorder=0)
+    left.axvspan(6, 60, color=ORANGE_BG, zorder=0)
+    left.grid(color=GRID, linewidth=0.5, zorder=0)
+    left.text(0.022, 0.985, "Online paths", transform=left.transAxes,
+              va="top", fontsize=7.2, color=SECONDARY)
+    left.text(0.97, 0.985, "Offline LLM builders", transform=left.transAxes,
+              ha="right", va="top", fontsize=7.2, color=SECONDARY)
     correct = {label: (count, meta) for label, count, meta in data["test_accuracy"]}
-    offsets = {
-        "BM25": (-11, 7, "left", "bottom"),
-        "E5 Dense": (7, -1, "left", "center"),
-        "Hybrid-meta": (27, 2, "left", "bottom"),
-        "Dense X+meta": (-2, -7, "center", "top"),
-        "HippoRAG 2+meta": (11, 2, "right", "bottom"),
+    labels = {
+        "BM25": (1.25, 31.80, "left"),
+        "E5 Dense": (2.6, 27.38, "left"),
+        "Hybrid-meta": (3.8, 34.20, "left"),
+        "Dense X+meta": (6.3, 29.66, "left"),
+        "HippoRAG 2+meta": (55, 32.62, "right"),
     }
     for label, hours, scope in data["quality_cost_points"]:
         count, meta = correct[label]
-        accuracy = 100 * count / data["test_n"]
-        left.scatter(hours, accuracy, s=25, c=TEAL if meta else SLATE,
+        score = 100 * count / data["test_n"]
+        left.scatter(hours, score, s=29, c=BLUE if meta else SLATE,
                      marker="s" if scope == "full family" else "o",
-                     edgecolors="white", linewidths=0.65, zorder=3)
-        x, y, ha, va = offsets[label]
-        leader = {"arrowstyle": "-", "color": SLATE, "linewidth": 0.6} if label == "Hybrid-meta" else None
-        left.annotate(f"{label} · {hours:.2f}\n{scope}", (hours, accuracy), xytext=(x, y),
-                      textcoords="offset points", ha=ha, va=va, linespacing=1.06, arrowprops=leader)
-    dev_labels = " · ".join(f"{label} {accuracy:.2%}" for label, accuracy in data["dev_only_meta_accuracy"])
-    page_text(fig, 0.06, 0.205, "Dev-only accuracy (+meta)", weight="bold")
-    page_text(fig, 0.06, 0.07, dev_labels)
+                     edgecolors="white", linewidths=0.75, zorder=4)
+        x, y, ha = labels[label]
+        left.annotate(f"{label}\n{hours:.2f}h · {scope}", (hours, score), xytext=(x, y),
+                      textcoords="data", ha=ha, va="center", linespacing=1.07,
+                      arrowprops={"arrowstyle": "-", "color": BASE, "linewidth": 0.65,
+                                  "shrinkA": 2, "shrinkB": 2}, zorder=3)
 
-    right = axes_at(fig, 3.83, 0.54, 1.57, 1.45)
+    right = axes_at(fig, 3.72, 0.39, 1.69, 1.28)
     phases, hours = zip(*data["phase_hours"])
-    phases = list(phases)
-    phases[0] = phases[0].replace("build / ", "build /\n")
-    phases[1] = phases[1].replace(" & ", " &\n")
-    bar_axes(right, phases, [0, 25, 50, 75])
-    right.set_xlim(0, 76)
+    phase_labels = [phases[0].replace("build / ", "build /\n"),
+                    phases[1].replace(" & ", " &\n"), *phases[2:]]
+    bar_axes(right, phase_labels, [0, 25, 50, 75], (0, 85))
     right.set_xlabel("GPU-hours", labelpad=1)
-    right.tick_params(axis="x", pad=2)
-    right.barh(range(len(phases)), hours, height=0.58, color=[AMBER, SLATE, TEAL, NAVY, GRAY])
-    right.axvline(50, color=NAVY, linestyle=(0, (3, 2)), linewidth=0.9)
-    for i, value in enumerate(hours):
-        x_offset = -3 if i == 0 else 3
-        right.annotate(f"{value:.2f}", (value, i), xytext=(x_offset, 0),
-                       textcoords="offset points", ha="right" if i == 0 else "left", va="center")
-    page_text(fig, 3.03, 0.205, "Dashed line marks 50 GPU-h.")
-    page_text(fig, 3.03, 0.07, "Compute scopes differ across points.")
-    save(fig, "quality_vs_cost")
+    right.barh(range(len(phases)), hours, height=0.58, color=[ORANGE, SLATE, BLUE, DARK_SLATE, LIGHT])
+    right.axvline(50, color=RED, linestyle=(0, (3, 2)), linewidth=0.85)
+    right.text(50, -0.84, "50 GPU-h guideline", color=RED, ha="center", va="center", fontsize=7.2)
+    for row, hours in enumerate(hours):
+        right.annotate(f"{hours:.2f}", (hours, row), xytext=(3, 0),
+                       textcoords="offset points", va="center")
+    save(fig, "fig4_efficiency")
 
 
 def main():
     data = json.loads((REPORT / "figure_data.json").read_text(encoding="utf-8"))
     (REPORT / "fig").mkdir(exist_ok=True)
-    failure_taxonomy(data)
-    groupmem_architecture()
-    test_results_and_churn(data)
-    quality_vs_cost(data)
+    failure_audit(data)
+    architecture()
+    test_results(data)
+    efficiency(data)
 
 
 if __name__ == "__main__":

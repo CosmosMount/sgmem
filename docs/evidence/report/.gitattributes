@@ -1,4 +1,5 @@
 # Keep the supplied source documents byte-identical across Windows clones.
 neurips_2026_for_aiaa4051.sty -text
 reconstruction-guide.md -text
+manuscript.md -text
 *.tex text eol=lf

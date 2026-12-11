@@ -1,23 +1,24 @@
-\begin{table}[t]
-\caption{Key development-set ablations (\(n=179\)) isolating structural cues, offline abstraction, and context representation. Note that the 3,500-token native vs.~raw-budget comparison uses a separate token-budget protocol and must not be ranked directly against top-10 runs.}
+\begin{table}[!htbp]
+\caption{Key development-set mechanism ablations (\(n=179\)). The 3,500-token protocol is evaluated separately from top-10 runs.}
 \label{tab:dev_ablation}
 \centering\footnotesize
+\renewcommand{\arraystretch}{1.08}
 \setlength{\tabcolsep}{4pt}
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{.67in}>{\raggedright\arraybackslash}p{1.25in}>{\raggedright\arraybackslash}p{.65in}>{\raggedright\arraybackslash}p{.65in}>{\raggedright\arraybackslash}X@{}}
 \toprule
-Ablation Group & Condition & Dev Correct / 179 & Accuracy (\%) & Key Mechanism Finding \\
+Ablation Group & Condition Pair & Dev Correct / 179 & Acc. (\%) & Mechanism Finding \\
 \midrule
-\textbf{Lexical Structure} & \texttt{bm25} / \texttt{bm25-fields} & 56 / 55 & 31.28 / 30.73 & Concatenating metadata into BM25 text hurts (−1) \\
-\emph{(Top-10)} & \texttt{bm25-scope} / \texttt{bm25-person} & 62 / 64 & 34.64 / 35.75 & Scoped RRF (+6) and target person (+8) drive gains \\
- & \texttt{hybrid} / \texttt{hybrid-meta} & 62 / 65 & 34.64 / 36.31 & Best overall dev configuration \\
+Lexical Structure (Top-10) & \texttt{bm25} vs.~\texttt{bm25-fields} & 56 vs.~55 & 31.28 vs.~30.73 & Concatenating metadata into text hurts (−1) \\
+ & \texttt{bm25-scope} / \texttt{bm25-person} & 62 / 64 & 34.64 / 35.75 & Scoped RRF (+6) and target person (+8) drive gains \\
+ & \texttt{hybrid} vs.~\texttt{hybrid-meta} & 62 vs.~65 & 34.64 vs.~36.31 & Best overall dev configuration (+3) \\
 \midrule
-\textbf{Memory Internals} & \texttt{densex} vs.~\texttt{densex-sentences} & 52 vs.~54 & 29.05 vs.~30.17 & LLM propositions do not beat rule-based sentences (−2) \\
-\emph{(Top-10)} & \texttt{raptor} vs.~\texttt{raptor-leaf} & 48 vs.~56 & 26.82 vs.~31.28 & Summary propagation degrades leaf-only retrieval (−8) \\
- & \texttt{lightmem} vs.~\texttt{lightmem-pre} & 35 vs.~46 & 19.55 vs.~25.70 & Sleep consolidation drops accuracy (−11; multi-hop 12→3) \\
- & \texttt{hipporag2@0.80} vs.~\texttt{@0.90} & 49 vs.~57 & 27.37 vs.~31.84 & Tightening synonym edges recovers +8 (+20/−12) \\
+Memory Internals (Top-10) & \texttt{densex} vs.~\texttt{densex-sentences} & 52 vs.~54 & 29.05 vs.~30.17 & LLM propositions trail regex sentences (−2) \\
+ & \texttt{raptor} vs.~\texttt{raptor-leaf} & 48 vs.~56 & 26.82 vs.~31.28 & Summary propagation degrades leaf-only (−8) \\
+ & \texttt{lightmem} vs.~\texttt{lightmem-pre} & 35 vs.~46 & 19.55 vs.~25.70 & Sleep consolidation drops accuracy (−11; multi-hop \(12\to 3\)) \\
+ & \texttt{hipporag2@0.80} vs.~\texttt{@0.90} & 49 vs.~57 & 27.37 vs.~31.84 & Pruning loose synonym edges recovers +8 (+20/−12) \\
 \midrule
-\textbf{Context Format} & \texttt{densex-native} vs.~\texttt{-raw-budget} & 36 vs.~54 & 20.11 vs.~30.17 & Raw messages beat propositions (−18, \(p=0.0175\)) \\
-\emph{(3,500-token cap)} & \texttt{raptor-native} vs.~\texttt{-raw-budget} & 43 vs.~44 & 24.02 vs.~24.58 & Tree nodes and raw messages tie (−1, \(p=1.00\)) \\
+Context Format (3,500-tok) & \texttt{densex-native} vs.~\texttt{-raw-budget} & 36 vs.~54 & 20.11 vs.~30.17 & Raw messages beat propositions (−18, \(p=0.0175\)) \\
+ & \texttt{raptor-native} vs.~\texttt{-raw-budget} & 43 vs.~44 & 24.02 vs.~24.58 & Tree nodes and raw messages tie (−1, \(p=1.0000\)) \\
  & \texttt{lightmem-native} vs.~\texttt{-raw-budget} & 27 vs.~43 & 15.08 vs.~24.02 & Raw messages beat consolidated facts (−16, \(p=0.0139\)) \\
 \bottomrule
 \end{tabularx}

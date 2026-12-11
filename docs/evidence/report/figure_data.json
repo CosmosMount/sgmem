@@ -5,7 +5,8 @@
     "test_churn": "verified_question_outcomes.jsonl, cross-checked against paired_tests_selected.csv",
     "baseline_hours": "GroupMem project information package, baseline resource section",
     "hybrid_meta_test_hours": "docs/evidence/structured-selected-test.json",
-    "phases_and_offline_hours": "resource_accounting.json"
+    "phases_and_offline_hours": "resource_accounting.json",
+    "reply_ceiling": "docs/evidence/part12-full-20261105/metadata-diagnostics.json, docs/evidence/bounded-reply-dev.json, docs/evidence/bounded-reply-qa-dev.json"
   },
   "failure_sample_n": 38,
   "primary_failures": [
@@ -198,5 +199,19 @@
       2.4094096593835594
     ]
   ],
-  "total_gpu_hours": 102.69848604302706
+  "total_gpu_hours": 102.69848604302706,
+  "reply_ceiling": {
+    "audited": [
+      28,
+      6,
+      10
+    ],
+    "bm25": [
+      15,
+      4,
+      5
+    ],
+    "qa_correct_delta": 0
+  },
+  "test_churn_p": 0.11116111910399348
 }

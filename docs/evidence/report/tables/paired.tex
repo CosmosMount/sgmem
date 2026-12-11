@@ -1,14 +1,15 @@
-\begin{table}[t]
-\caption{Paired question-level comparisons on held-out test (\(n=536\)). G/L denote gains/losses of Candidate over Control; \(p\)-values are exact two-sided McNemar tests (uncorrected for multiple comparisons).}
+\begin{table}[!htbp]
+\caption{Paired question-level comparisons on held-out test (\(n=536\)). G/L denote Candidate gains/losses over Control; \(p\)-values are exact two-sided McNemar tests (uncorrected).}
 \label{tab:paired}
 \centering\footnotesize
+\renewcommand{\arraystretch}{1.08}
 \setlength{\tabcolsep}{4pt}
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}Xrrrrr@{}}
 \toprule
-Candidate vs. Control & Gained & Lost & Net $\Delta$ & $\Delta$ pp & \makecell[r]{Exact\\McNemar $p$} \\
+Candidate vs.~Control & Gained & Lost & Net \(\Delta\) & \(\Delta\) pp & \makecell[r]{Exact\\McNemar $p$} \\
 \midrule
-BM25 vs.~E5 Dense & 83 & 51 & +32 & +5.97 & \textbf{0.0072} \\
-Hybrid-meta vs.~E5 Dense & 70 & 39 & +31 & +5.78 & \textbf{0.0039} \\
+BM25 vs.~E5 Dense & 83 & 51 & +32 & +5.97 & 0.0072 \\
+Hybrid-meta vs.~E5 Dense & 70 & 39 & +31 & +5.78 & 0.0039 \\
 Hybrid-meta vs.~Hybrid & 35 & 22 & +13 & +2.43 & 0.1112 \\
 Hybrid-meta vs.~BM25 & 56 & 57 & −1 & −0.19 & 1.0000 \\
 Dense X + meta vs.~Dense X & 23 & 12 & +11 & +2.05 & 0.0895 \\
