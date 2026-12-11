@@ -1,0 +1,202 @@
+{
+  "sources": {
+    "failure_taxonomy": "docs/evidence/part12-full-20261105/failure-analysis.json",
+    "test_accuracy_and_dev_callout": "full_metrics.json",
+    "test_churn": "verified_question_outcomes.jsonl, cross-checked against paired_tests_selected.csv",
+    "baseline_hours": "GroupMem project information package, baseline resource section",
+    "hybrid_meta_test_hours": "docs/evidence/structured-selected-test.json",
+    "phases_and_offline_hours": "resource_accounting.json"
+  },
+  "failure_sample_n": 38,
+  "primary_failures": [
+    [
+      "F5 Temporal",
+      5
+    ],
+    [
+      "F2 Group",
+      3
+    ],
+    [
+      "F4 Reply",
+      3
+    ],
+    [
+      "F3 Opinion",
+      2
+    ],
+    [
+      "F1 Speaker",
+      1
+    ],
+    [
+      "F6 Cross-part.",
+      0
+    ],
+    [
+      "F7 Other Retrieval",
+      9
+    ],
+    [
+      "F8 QA Reading/Reasoning",
+      11
+    ],
+    [
+      "F9 Judge Dispute",
+      4
+    ]
+  ],
+  "failure_stages": [
+    [
+      "Retrieval",
+      14
+    ],
+    [
+      "QA",
+      12
+    ],
+    [
+      "Mixed",
+      8
+    ],
+    [
+      "Evaluation",
+      4
+    ]
+  ],
+  "test_n": 536,
+  "test_accuracy": [
+    [
+      "BM25",
+      178,
+      false
+    ],
+    [
+      "Hybrid-meta",
+      177,
+      true
+    ],
+    [
+      "Dense X+meta",
+      167,
+      true
+    ],
+    [
+      "HippoRAG 2+meta",
+      167,
+      true
+    ],
+    [
+      "HippoRAG 2",
+      166,
+      false
+    ],
+    [
+      "Hybrid",
+      164,
+      false
+    ],
+    [
+      "Dense X",
+      156,
+      false
+    ],
+    [
+      "E5 Dense",
+      146,
+      false
+    ]
+  ],
+  "test_churn": [
+    [
+      "Ambiguity",
+      10,
+      4
+    ],
+    [
+      "Abstention",
+      4,
+      1
+    ],
+    [
+      "Multi-hop",
+      10,
+      8
+    ],
+    [
+      "Temporal",
+      3,
+      1
+    ],
+    [
+      "Update",
+      3,
+      2
+    ],
+    [
+      "User-implicit",
+      5,
+      6
+    ]
+  ],
+  "quality_cost_points": [
+    [
+      "BM25",
+      1.658104,
+      "full 715"
+    ],
+    [
+      "E5 Dense",
+      1.932553,
+      "full 715"
+    ],
+    [
+      "Hybrid-meta",
+      2.196421291435965,
+      "test only"
+    ],
+    [
+      "Dense X+meta",
+      8.952816608276205,
+      "full family"
+    ],
+    [
+      "HippoRAG 2+meta",
+      31.325219237642465,
+      "full family"
+    ]
+  ],
+  "dev_only_meta_accuracy": [
+    [
+      "RAPTOR",
+      0.3016759776536313
+    ],
+    [
+      "LightMem",
+      0.24022346368715083
+    ]
+  ],
+  "phase_hours": [
+    [
+      "Offline build / recovery / export",
+      70.76956067241451
+    ],
+    [
+      "Dev QA & exploration",
+      15.103728972790348
+    ],
+    [
+      "Frozen test runs",
+      10.825129850161677
+    ],
+    [
+      "Baseline 715 full",
+      3.5906568882769596
+    ],
+    [
+      "Pilots / debug",
+      2.4094096593835594
+    ]
+  ],
+  "total_gpu_hours": 102.69848604302706
+}

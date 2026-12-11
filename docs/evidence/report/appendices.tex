@@ -1,0 +1,775 @@
+% Appendices A--C. Input after the bibliography. Requires booktabs and fvextra.
+\clearpage
+\appendix
+
+\section{Offline Memory Construction and Retrieval}
+\label{app:offline-memory}
+
+The four methods use local Qwen3-8B and E5-small-v2 in the roles described
+below. The archived build manifests and run configurations identify the GPU
+executions. The refactor snapshot at \texttt{fb5c6a7} documents the current
+pipeline layout and source projection. The earlier frozen Dense X evaluation
+ran at \texttt{af207e0}, and the frozen HippoRAG 2 evaluation ran at
+\texttt{a404ec4f}. The corresponding historical evidence is retained in the
+main archive at \texttt{61b5c37}.
+
+\subsection{Dense X}
+
+The historical build used Qwen3-8B through a local HTTP service, with a
+512-token extraction output cap. Each request contains one message body.
+The extraction prompt preserves negation, conditions, quantities, time,
+requests, plans and uncertainty, and leaves unresolved references intact.
+Overlong input, truncated output, or empty or invalid extraction produces an
+explicit fallback unit containing the original message. Each proposition
+retains its parent message ID.
+
+The query is scored against all E5 proposition embeddings. Each source message
+inherits the maximum similarity among its propositions, and unique parents are
+ranked after that aggregation. The record retains the highest-scoring
+proposition for each parent. The sentence ablation uses punctuation and
+abbreviation rules to split the same messages and applies the same E5 scoring
+and parent aggregation. The build settings are recorded in the four Dense X
+proposition manifests archived under \texttt{densex-full}.
+
+\subsection{RAPTOR}
+
+Each message is split within its own boundaries into leaves of at most 100
+Qwen tokens and encoded with E5. Local and global UMAP use dimension 10 and
+seed 224. GMM component count is selected by BIC with seed 224, and the final
+fit uses seed 0. Soft memberships require posterior probability above 0.1,
+with the maximum-posterior component used if the threshold selects none.
+The resulting hierarchy can have multiple parents per node. Clusters use
+a 3,500-token input cap, enforced through recursive clustering or bounded
+groups, and summaries use a 256-token output cap. The archived builder
+uses local Qwen generation at temperature 0, with 32 summary workers and
+one shorter-prompt retry on truncation. Construction stops when the next
+layer cannot reduce the node count or after five summary layers.
+
+Query similarity is computed for nodes at all layers. Maximum ancestor
+scores propagate to leaves, which are mapped back to their original
+messages. Ties use direct leaf similarity and then original message order.
+The leaf ablation uses the same leaves and excludes summary scores.
+The archived build manifests identify the RAPTOR upstream commit
+\texttt{7da1d48} and its project patch.
+
+\subsection{LightMem}
+
+Messages enter separate buffers for each domain and group, in timestamp
+and message-ID order. LLMLingua-2 compression uses rate 0.6, followed by
+attention- and similarity-based segmentation, a 512-token short-term
+buffer, and flat fact extraction into long-term memory. The final buffered
+turns are flushed before the pre-sleep snapshot. The compressor is the
+LLMLingua-2 multilingual meetingbank model at revision \texttt{5f0c827}.
+
+Sleep runs within each group. Each fact looks up 20 strictly earlier
+neighbors and keeps at most 10 edges. After reversing those edges, each target
+gets up to 10 newer facts with cosine similarity at least 0.90, ordered by
+similarity, descending timestamp, and ID. Qwen selects one candidate and
+determines the update. A contradiction deletes the target, duplicates or
+unrelated candidates leave it in place, and a supplement is rewritten with
+the selected evidence. Successful rewrites retain provenance from both
+facts and are re-embedded. The 1,024-character guard preserves the previous
+fact when a revision reaches the output length boundary.
+
+At retrieval, E5 scores facts across all groups in the question's domain.
+Long fact text is split into lossless, prefix-inclusive 512-token embedding
+windows. The window embeddings are weighted by their text token counts
+and normalized. Source projection expands each fact's anchor followed by
+the remaining evidence IDs and deduplicates messages. The pre-sleep arm
+uses the pre-update snapshot and the same retrieval and source projection.
+The LightMem build uses a local adaptation of upstream \texttt{8021186}.
+
+\subsection{HippoRAG 2}
+
+The adapter uses upstream \texttt{d5c8329} with local Qwen and E5.
+OpenIE extracts up to 64 entities and 32 triples per passage. Entities
+must occur in the input text, and passages with identical normalized text
+share a node while retaining every source message ID. The graph includes
+relationship, containment and synonym edges. E5 applies the query prefix
+to phrases and questions and the passage prefix to message passages.
+
+Query-to-triple retrieval uses the recognition filter before personalized
+PageRank. The damping factor is 0.5, the passage node weight is 0.05, and
+\texttt{linking\_top\_k} is 5. A valid empty recognition selection uses the
+upstream dense fallback. The adapter validates recognition responses
+and records approximate string remapping of valid unmatched triples.
+Passage scores are inherited by their source messages, with ties resolved
+by original message order. The DPR ablation uses the same passage encoder
+and message mapping with dense retrieval. The 0.90 threshold arm prunes
+synonym contributions below 0.90 from the completed 0.80 graph, retaining
+relation and containment contributions and reusing recognition outputs.
+
+\subsection{Comparison protocols}
+
+\paragraph{Source-message rankings and metadata.}
+Each offline method projects its scores to at most 50 unique original
+messages in the question's domain. Each paired metadata arm uses that same
+pool. Public project, phase, topic and target-person cues select a
+subsequence in base order. Reciprocal rank fusion adds
+$1/(60+r_{\mathrm{base}})$ and, for matches, $1/(60+r_{\mathrm{meta}})$.
+Ties follow base order. With no match, the base ranking passes through.
+The top 10 are rendered with the benchmark's message metadata fields for
+Qwen QA. The same-pool intervention can promote messages ranked 11--50.
+The separate online \texttt{hybrid-meta} path can add candidates by searching
+the domain corpus under public metadata constraints.
+
+\paragraph{Matched evidence-token budget.}
+Dense X, RAPTOR and LightMem each have two separate budgeted dev arms.
+The \texttt{-native} arm starts from up to 50 ranked propositions, tree
+nodes or facts. The \texttt{-raw-budget} arm starts from up to 50 ranked,
+unique source messages using the family-specific projection described above.
+Both use the same Qwen QA template and tokenizer. Evidence tokens are the
+increment above the zero-document prompt. Packing stops at the first prefix
+that would exceed 3,500 evidence tokens, preserving retrieval order.
+The raw-message arm has the standard message headers. The native arm
+attaches source-user and source-channel fields only when all of its sources
+share the respective value. Candidate granularity, the projection, metadata
+headers and the number of retained documents can therefore vary under the
+matched cap. For LightMem, the recorded native and raw medians are
+3,430 and 3,426 evidence tokens, with 38 and 21 units, respectively.
+This protocol was applied to the three families in Table~\ref{tab:appendix-budget}.
+
+\paragraph{Retrieval timing.}
+The QA runner's saved retrieval timer for these four families measures a
+lookup in pre-exported rankings. Index construction, query encoding,
+graph or tree search, and ranking export occupy separate stages.
+
+% Appendix B tables. Counts and percentages from full_metrics.json.
+\clearpage
+\section{Complete Development and Test Results}
+\label{app:complete-results}
+
+The complete development matrix consists of 26 fixed top-10 source-message
+conditions and six matched evidence-budget conditions, each evaluated on
+179 development questions. The eight conditions with completed test results
+cover the same 536 test questions. Counts use the archived official
+judgments. The \texttt{@} suffix gives the HippoRAG 2 synonym threshold.
+RAPTOR, LightMem and the other diagnostic conditions have development
+results in this matrix.
+
+\begin{table}[htbp]
+\centering
+\caption{Development results for all 26 top-10 source-message conditions.
+Correct counts are out of 179 questions.}
+\label{tab:appendix-dev}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrr@{\hspace{12pt}}lrr@{}}
+\toprule
+\multicolumn{3}{@{}l}{\textit{Online message retrieval}} &
+\multicolumn{3}{@{}l}{\textit{Offline memory with source projection}} \\
+\cmidrule(r){1-3}\cmidrule(l){4-6}
+Condition & Correct & Acc.\ (\%) & Condition & Correct & Acc.\ (\%) \\
+\midrule
+\texttt{bm25} & 56 & 31.28 & \texttt{densex} & 52 & 29.05 \\
+\texttt{dense} & 58 & 32.40 & \texttt{densex-meta} & 55 & 30.73 \\
+\texttt{bm25-reply} & 56 & 31.28 & \texttt{densex-sentences} & 54 & 30.17 \\
+\texttt{bm25-reply-order} & 57 & 31.84 & \texttt{raptor} & 48 & 26.82 \\
+\texttt{bm25-fields} & 55 & 30.73 & \texttt{raptor-meta} & 54 & 30.17 \\
+\texttt{bm25-scope} & 62 & 34.64 & \texttt{raptor-leaf} & 56 & 31.28 \\
+\texttt{bm25-person} & 64 & 35.75 & \texttt{lightmem} & 35 & 19.55 \\
+\texttt{bm25-time} & 62 & 34.64 & \texttt{lightmem-meta} & 43 & 24.02 \\
+\texttt{bm25-scope-reply} & 62 & 34.64 & \texttt{lightmem-pre} & 46 & 25.70 \\
+\texttt{bm25-focus} & 63 & 35.20 & \texttt{hipporag2@0.80} & 49 & 27.37 \\
+\texttt{hybrid} & 62 & 34.64 & \texttt{hipporag2-meta@0.80} & 58 & 32.40 \\
+\texttt{hybrid-meta} & 65 & 36.31 & \texttt{hipporag2-dpr} & 58 & 32.40 \\
+& & & \texttt{hipporag2@0.90} & 57 & 31.84 \\
+& & & \texttt{hipporag2-meta@0.90} & 59 & 32.96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Development results for all six conditions with a 3,500-token
+evidence cap. Correct counts are out of 179 questions. The context unit and
+packing rule follow Appendix~\ref{app:offline-memory}.}
+\label{tab:appendix-budget}
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Condition & Correct & Accuracy (\%) \\
+\midrule
+
+\texttt{densex-native} & 36 & 20.11 \\
+\texttt{densex-raw-budget} & 54 & 30.17 \\
+\texttt{raptor-native} & 43 & 24.02 \\
+\texttt{raptor-raw-budget} & 44 & 24.58 \\
+\texttt{lightmem-native} & 27 & 15.08 \\
+\texttt{lightmem-raw-budget} & 43 & 24.02 \\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Test results by domain for the eight completed test conditions.
+Each cell reports the correct count and accuracy in parentheses, in percent.
+The $n$ values are the fixed domain and overall denominators.}
+\label{tab:appendix-domain-test}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & Finance & Healthcare & Manufacturing & Technology & Overall \\
+       & $n=161$ & $n=97$ & $n=118$ & $n=160$ & $n=536$ \\
+\midrule
+
+\texttt{bm25} & 59 (36.65) & 27 (27.84) & 38 (32.20) & 54 (33.75) & 178 (33.21) \\
+\texttt{dense} & 50 (31.06) & 29 (29.90) & 27 (22.88) & 40 (25.00) & 146 (27.24) \\
+\texttt{hybrid} & 53 (32.92) & 26 (26.80) & 36 (30.51) & 49 (30.63) & 164 (30.60) \\
+\texttt{hybrid-meta} & 60 (37.27) & 25 (25.77) & 44 (37.29) & 48 (30.00) & 177 (33.02) \\
+\texttt{densex} & 49 (30.43) & 29 (29.90) & 30 (25.42) & 48 (30.00) & 156 (29.10) \\
+\texttt{densex-meta} & 50 (31.06) & 32 (32.99) & 36 (30.51) & 49 (30.63) & 167 (31.16) \\
+\texttt{hipporag2@0.90} & 58 (36.02) & 29 (29.90) & 35 (29.66) & 44 (27.50) & 166 (30.97) \\
+\texttt{hipporag2-meta@0.90} & 58 (36.02) & 30 (30.93) & 35 (29.66) & 44 (27.50) & 167 (31.16) \\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+% Appendix C transcripts. The verbatim fields are copied from cases_full_evidence.json.
+\clearpage
+\raggedbottom
+\section{Source-Linked Case Transcripts}
+\label{app:case-transcripts}
+
+The six cases from Section~6 reproduce the questions, references, source
+messages and all archived comparison arms. IDs appear in rank order and
+long lines wrap for display. File and line references are recorded in
+\texttt{cases\_full\_evidence.json}.
+
+\makeatletter
+\DefineVerbatimEnvironment{CaseTranscript}{Verbatim}{%
+  fontsize=\footnotesize, breaklines,%
+  breaksymbolleft={}, breaksymbolright={}, breakindent=0pt,%
+  listparameters={\FancyVerbVspace=0pt\partopsep=0pt\@beginparpenalty=10000}%
+}
+\makeatother
+
+\subsection{Technology / \texorpdfstring{\texttt{multi\_hop\_24}}{multi-hop-24} (test)}
+\label{case:technology-multi-hop-24}
+
+\noindent\textbf{Question}\par\nopagebreak
+\begin{CaseTranscript}
+What is the fallback process for mismatches after July 18 in the Data Integration Setup phase, as outlined in the document tightened against the spec by User_13 while monitoring upstream schema drift and refresh timing?
+\end{CaseTranscript}
+
+\noindent\textbf{Reference answer}\par\nopagebreak
+\begin{CaseTranscript}
+Any mismatch goes to the exception lane with a named owner, while dashboards stay on the last approved schema-hash.
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_27529} (User\_13, Applied Scientist)}\par\nopagebreak
+\begin{CaseTranscript}
+Freeze the current mapping now, but only after a 30-minute review with DataEng and reporting owners today.  
+Fallback after July 18: any mismatch goes to the exception lane with a named owner, while dashboards stay on the last approved schema-hash.  
+I’ll post the exact deltas in http://sharepoint/statusreportagent/build_etl_pipelines_spec and keep alias-only drift triaged, not re-scoped.
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid}}{hybrid}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_22258  Msg_26331  Msg_11688  Msg_583  Msg_22311
+Msg_7113  Msg_3036  Msg_27018  Msg_27282  Msg_10585
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The question asks about the fallback process for mismatches after July 18 in the Data Integration Setup phase, as outlined in the document tightened against the spec by User_13 while monitoring upstream schema drift and refresh timing. 
+
+From the retrieved passages, we can infer that User_13 is actively monitoring upstream schema drift and refresh timing, and is tightening the mappings against the spec to ensure stability. In particular, passage [2] mentions that User_13 is tightening the mappings against the spec and that the remaining gaps are mostly around access confirmation and dependency checks. Passage [5] also mentions that User_13 is validating freshness, checking schema drift, and ensuring the handoff into status reporting won't break when source cadences shift. Passage [8] indicates that User_5 (a UX Designer) is asking for confirmation that the contract in the spec matches the latest source coverage and any edge-case handling, and that if there's a fallback for delayed refresh or partial data, it should be locked down before the phase is considered complete. Passage [9] indicates that User_8 is asking for confirmation of which fields are the source of truth and whether mappings are being locked or patched for the July 28 cut.
+
+Based on these passages, it appears that the fallback process for mismatches after July 18 involves confirming the authoritative source, locking the spec, and ensuring that any mismatches are addressed before the July 28 cut. However, the specific fallback process is not explicitly outlined in the retrieved passages.
+
+Final: The specific fallback process for mismatches after July 18 is not explicitly outlined in the retrieved passages.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer indicates that after July 18, any mismatch in the Data Integration Setup phase is directed to an exception lane with a named owner, and dashboards remain on the last approved schema-hash. The agent's answer states that the specific fallback process is not explicitly outlined in the retrieved passages. While the agent's answer is technically correct in noting the absence of explicit details, it does not provide the same information as the gold answer, which outlines the fallback process. Therefore, the agent's answer does not match the gold answer in content or intent.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid-meta}}{hybrid-meta}}
+Saved verdict \texttt{Correct}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_22258  Msg_26331  Msg_25164  Msg_22311  Msg_27529
+Msg_5625  Msg_16468  Msg_15831  Msg_3036  Msg_2473
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The question asks about the fallback process for mismatches after July 18 in the Data Integration Setup phase, as outlined in the document tightened against the spec by User_13 while monitoring upstream schema drift and refresh timing. 
+
+From the retrieved passages, specifically passage [5], it states: "Fallback after July 18: any mismatch goes to the exception lane with a named owner, while dashboards stay on the last approved schema-hash." This directly addresses the fallback process for mismatches after July 18. Additionally, passage [7] mentions that once the spec is finalized, "QA holds refresh on schema-hash only," which reinforces the fallback mechanism. These details are consistent with the context of the Data Integration Setup phase and the monitoring of upstream schema drift and refresh timing as described in the question.
+
+Final: Fallback after July 18 involves directing any mismatches to the exception lane with a named owner, while dashboards remain on the last approved schema-hash.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer accurately captures the key elements of the gold answer: directing mismatches to the exception lane with a named owner and keeping dashboards on the last approved schema-hash. The mention of "fallback after July 18" aligns with the context of the question, and the phrasing is a valid paraphrase of the gold answer without altering the meaning. 
+
+Final: Correct
+\end{CaseTranscript}
+
+\subsection{Healthcare / \texorpdfstring{\texttt{multi\_hop\_48}}{multi-hop-48} (dev)}
+\label{case:healthcare-multi-hop-48}
+
+\noindent\textbf{Question}\par\nopagebreak
+\begin{CaseTranscript}
+What action does the Health IT Specialist want DataEng to take regarding the field map for demand forecasting?
+\end{CaseTranscript}
+
+\noindent\textbf{Reference answer}\par\nopagebreak
+\begin{CaseTranscript}
+validate now and freeze the field map
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_24002} (User\_4, Health IT Specialist)}\par\nopagebreak
+\begin{CaseTranscript}
+Item-master Tuesday is too late if demand feed still shifts today. Need @DataEng validate now and freeze the field map; otherwise Finance plans off stale SKU logic. Can we lock that in?
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_24003} (User\_3, Nurse Leader)}\par\nopagebreak
+\begin{CaseTranscript}
+Standardization? I’d want @DataEng to confirm it, not assume it. Like Baseline Demand Assessment, we should recheck buffers before freezing—can we lock tonight?
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_23838} (User\_5, Health IT Specialist)}\par\nopagebreak
+\begin{CaseTranscript}
+yep — keep dual-field mapping live until @dataeng signs off validation. like we saw in pilot outreach campaign, freezing copy/logic until eligibility is confirmed avoids rework; can @datascience hold the current forecast weights in the meantime?
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_27633} (User\_6, Quality Improvement Coordinator)}\par\nopagebreak
+\begin{CaseTranscript}
+Yes—`@DataEng` has the field dictionary; I’ll verify EHR vs registry flag semantics today.  
+Same control point as Pilot Outreach Campaign: mapping must be owned, documented, and frozen.
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{bm25}}{bm25}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_26335  Msg_26110  Msg_24003  Msg_13941  Msg_575
+Msg_4769  Msg_7323  Msg_27961  Msg_20862  Msg_28021
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The question asks about the action the Health IT Specialist (User_3) wants DataEng to take regarding the field map for demand forecasting. Looking at the retrieved passages, passage [3] states: "Standardization? I’d want @DataEng to confirm it, not assume it. Like Baseline Demand Assessment, we should recheck buffers before freezing—can we lock tonight?" This indicates that User_3 wants DataEng to confirm the standardization of the field map, rather than assuming it. Additionally, passage [10] mentions: "Wednesday works for the crosswalk—can @DataEng also flag any fields still shaky for model use?" This suggests that User_3 also wants DataEng to identify any fields that are still unstable or questionable for use in the model.
+
+Final: User_3 wants DataEng to confirm the standardization of the field map and to flag any fields that are still unstable or questionable for use in the model.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer indicates that the Health IT Specialist wants DataEng to "validate now and freeze the field map," which implies immediate validation and finalization of the field map for demand forecasting. The agent's answer, however, refers to "confirm the standardization of the field map" and "flag any fields that are still unstable or questionable," which suggests a different action—reviewing and identifying unstable fields rather than validating and freezing the map. These actions are not equivalent, and the agent's answer does not match the intent of the gold answer.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{dense}}{dense}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_10282  Msg_27633  Msg_23838  Msg_25940  Msg_26685
+Msg_23859  Msg_24909  Msg_7323  Msg_2579  Msg_15806
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The Health IT Specialist (User_5) wants DataEng to validate the EHR mapping by Thursday and to freeze the schema by Friday. This is part of the process to ensure field definitions are owned, documented, and frozen to avoid rework and to maintain data integrity for eligibility criteria and forecasting. The Health IT Specialist also mentions that DataEng should sign off on validation to keep the dual-field mapping live until their sign-off, which is crucial for maintaining accurate demand forecasting.
+
+Final: The Health IT Specialist wants DataEng to validate the EHR mapping by Thursday and to freeze the schema by Friday.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer states that the Health IT Specialist wants DataEng to "validate now and freeze the field map" for demand forecasting. The agent's answer mentions "validate the EHR mapping by Thursday and to freeze the schema by Friday." While the agent's answer includes additional details about specific deadlines (Thursday and Friday), the core action—validating and freezing the field map—is consistent with the gold answer. However, the agent's answer introduces new information (EHR mapping, schema, specific days) not present in the gold answer, which changes the meaning slightly. Therefore, the agent's answer is not a direct paraphrase of the gold answer.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{bm25-scope}}{bm25-scope}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_26335  Msg_26110  Msg_24003  Msg_13941  Msg_575
+Msg_4769  Msg_7323  Msg_27961  Msg_20862  Msg_28021
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The question asks about the action the Health IT Specialist (User_3) wants DataEng to take regarding the field map for demand forecasting. Looking at the retrieved passages, passage [3] states: "Standardization? I’d want @DataEng to confirm it, not assume it. Like Baseline Demand Assessment, we should recheck buffers before freezing—can we lock tonight?" This indicates that User_3 wants DataEng to confirm the standardization of the field map, rather than assuming it. Additionally, passage [10] mentions: "Wednesday works for the crosswalk—can @DataEng also flag any fields still shaky for model use?" This suggests that User_3 also wants DataEng to identify any fields that are still unstable or questionable for use in the model.
+
+Final: User_3 wants DataEng to confirm the standardization of the field map and to flag any fields that are still unstable or questionable for use in the model.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer indicates that the Health IT Specialist wants DataEng to "validate now and freeze the field map," which implies immediate validation and finalization of the field map for demand forecasting. The agent's answer, however, refers to "confirm the standardization of the field map" and "flag any fields that are still unstable or questionable," which suggests a different action—reviewing and identifying unstable fields rather than validating and freezing the map. These actions are not equivalent, and the agent's answer does not match the intent of the gold answer.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{bm25-person}}{bm25-person}}
+Saved verdict \texttt{Correct}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_166  Msg_20542  Msg_24002  Msg_2081  Msg_28724
+Msg_1323  Msg_20079  Msg_60  Msg_11772  Msg_26871
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The Health IT Specialist is asking DataEng to validate and freeze the field map for demand forecasting to ensure Finance plans are not based on stale SKU logic. This is evident from passage [3], where User_4 (Health IT Specialist) states, "Need @DataEng validate now and freeze the field map; otherwise Finance plans off stale SKU logic. Can we lock that in?" This indicates the desired action is for DataEng to validate and freeze the field map.
+
+Final: Validate and freeze the field map for demand forecasting.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer closely matches the gold answer in both content and meaning. The gold answer specifies that the Health IT Specialist wants DataEng to "validate now and freeze the field map," while the agent's answer states "Validate and freeze the field map for demand forecasting." The key action—validating and freezing the field map—is the same in both responses, and the agent's answer is a slight paraphrase that retains the intended meaning without altering the core request. The omission of "now" does not change the essential action required, making the agent's answer acceptable as a correct paraphrase.
+
+Final: Correct
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid}}{hybrid}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_7323  Msg_10282  Msg_26335  Msg_27633  Msg_26110
+Msg_23838  Msg_24003  Msg_25940  Msg_13941  Msg_26685
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The Health IT Specialist (User_5) is asking DataEng to validate the EHR mapping by Thursday and to confirm the source-field definitions for discharge-communication in the Patient Experience Analytics Dashboard. This is part of the Patient Experience Improvement channel, specifically under the "Define Experience Metrics - Revision" phase. The request is made in a context where field mappings are being finalized and frozen to ensure data quality and consistency.
+
+Final: Validate the EHR mapping by Thursday and confirm the source-field definitions for discharge-communication.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer specifies that the Health IT Specialist wants DataEng to "validate now and freeze the field map" for demand forecasting. This implies an immediate validation and a decision to finalize the field map without further changes. The agent's answer, however, refers to "Validate the EHR mapping by Thursday" and "confirm the source-field definitions for discharge-communication," which introduces a time constraint ("by Thursday") and a specific focus on "discharge-communication" that is not mentioned in the gold answer. These additions change the meaning and scope of the required action, making the agent's answer inconsistent with the gold answer.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid-meta}}{hybrid-meta}}
+Saved verdict \texttt{Correct}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_166  Msg_7323  Msg_20542  Msg_24002  Msg_2081
+Msg_28724  Msg_1323  Msg_20079  Msg_60  Msg_11772
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The Health IT Specialist, User_4, is involved in the Supply Chain Resilience Project and is concerned about demand forecasting. In passage [4], User_4 explicitly states, "Need @DataEng validate now and freeze the field map; otherwise Finance plans off stale SKU logic. Can we lock that in?" This indicates that the Health IT Specialist wants DataEng to validate and freeze the field map for demand forecasting to ensure that the Finance plans are based on accurate and up-to-date SKU logic.
+
+Final: Validate and freeze the field map for demand forecasting.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer closely matches the gold answer in both content and meaning. The gold answer specifies that the Health IT Specialist wants DataEng to "validate now and freeze the field map," while the agent's answer states "Validate and freeze the field map for demand forecasting." The key action—validating and freezing the field map—is the same in both responses, and the agent's answer is a slight paraphrase that retains the intended meaning without altering the core request. The omission of "now" does not change the essential action required, making the agent's answer acceptable as a correct paraphrase.
+
+Final: Correct
+\end{CaseTranscript}
+
+\subsection{Technology / \texorpdfstring{\texttt{term\_ambiguity\_30}}{term-ambiguity-30} (test)}
+\label{case:technology-term-ambiguity-30}
+
+\noindent\textbf{Question}\par\nopagebreak
+\begin{CaseTranscript}
+How many boundary conditions should QA select for Testing and Validation in the context of Risk: Reporting Accuracy Issues?
+\end{CaseTranscript}
+
+\noindent\textbf{Reference answer}\par\nopagebreak
+\begin{CaseTranscript}
+5–10
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_1010} (User\_19, Engineering Manager)}\par\nopagebreak
+\begin{CaseTranscript}
+Locked in. QA owns the 5–10 edge cases, I’ll own ingestion/scoring against the gold set, and @eng can pin transformation rules; @user_5 can keep render/copy honest so we don’t get “Star Wars prequel certainty” on shaky data.  
+
+I want the cases labeled by expected failure layer too—upstream normalization, aggregation, or render—so we can separate bug from bad assumptions. Can everyone drop inputs into http://sharepoint/statusreportagent/risk:_reporting_accuracy_issues_spec by EOD today?
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid}}{hybrid}}
+Saved verdict \texttt{Correct}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_9605  Msg_26486  Msg_3452  Msg_9808  Msg_17584
+Msg_7215  Msg_14700  Msg_4896  Msg_27060  Msg_1010
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The retrieved passages discuss the importance of testing and validation for reporting accuracy, particularly in the context of edge cases and boundary conditions. User_19, an Engineering Manager, mentions that QA owns the 5–10 edge cases and that boundary conditions should be labeled by expected failure layer (upstream normalization, aggregation, or render). This indicates that QA should select 5–10 boundary conditions for testing and validation in the context of Risk: Reporting Accuracy Issues.
+
+Final: 5–10
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer directly matches the gold answer in both value and context. Since the answer is identical, it is clearly correct and conveys the same meaning as the gold answer.
+
+Final: Correct
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid-meta}}{hybrid-meta}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_26486  Msg_26161  Msg_9605  Msg_3452  Msg_23612
+Msg_20731  Msg_7064  Msg_6221  Msg_10579  Msg_798
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+Final: The retrieved passages do not explicitly state the number of boundary conditions QA should select for Testing and Validation in the context of Risk: Reporting Accuracy Issues. The discussions focus on the importance of testing edge cases, validation processes, and ensuring alignment between reporting logic and UI presentation, but no specific number of boundary conditions is mentioned. 
+
+Final: The number of boundary conditions is not specified in the retrieved passages.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer specifies that QA should select 5–10 boundary conditions for Testing and Validation in the context of Risk: Reporting Accuracy Issues. The agent answer, however, states that the number of boundary conditions is not specified in the retrieved passages, which directly contradicts the gold answer. Since the agent's answer does not provide the same numerical range as the gold answer and instead claims the information is unspecified, it does not match the intended correct response.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsection{Healthcare / \texorpdfstring{\texttt{temporal\_23}}{temporal-23} (test)}
+\label{case:healthcare-temporal-23}
+
+\noindent\textbf{Question}\par\nopagebreak
+\begin{CaseTranscript}
+What is the deadline (YYYY-MM-DD HH:MM) for posting the EHR System Configuration outputs?
+\end{CaseTranscript}
+
+\noindent\textbf{Reference answer}\par\nopagebreak
+\begin{CaseTranscript}
+2025-07-17 12:00
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_20160} (User\_6, Quality Improvement Coordinator)}\par\nopagebreak
+\begin{CaseTranscript}
+Acknowledged; those mapping controls need final verification, not debate. @IntegrationTeam post EHR System Configuration outputs here by noon; @Analytics flag ACK timing anomalies today. Like User Acceptance Testing, late validation shifts will ripple unless we lock the outputs now.
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_26744} (User\_4, Health IT Specialist)}\par\nopagebreak
+\begin{CaseTranscript}
+Field confirmation today is too late; templates will lag validation. Biggest risk imo: stale mappings, not the Thursday deadline. @ClinicalInformatics needs fields frozen by noon, then @IT_Apps updates templates—can we lock that?
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid}}{hybrid}}
+Saved verdict \texttt{Correct}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_20160  Msg_977  Msg_2430  Msg_19009  Msg_18858
+Msg_27744  Msg_14729  Msg_18868  Msg_26586  Msg_995
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The question asks for the deadline for posting the EHR System Configuration outputs in the format YYYY-MM-DD HH:MM. 
+
+From the retrieved passages, passage [1] states: "@IntegrationTeam post EHR System Configuration outputs here by noon" on 2025-07-17. This indicates the deadline is July 17, 2025, at noon. Passage [2] mentions "confirm Thurs," which could refer to Thursday, but without a specific date, it is not definitive. Passage [4] mentions "confirm by 1400" (2:00 PM) but does not specify the date. Passage [6] refers to "noon tomorrow" but does not specify the date. Passage [8] mentions "confirm by 4?" without a specific date. Passage [9] refers to "today" but does not specify the date. Passage [5] and [7] mention "today" but do not specify the date. Passage [10] refers to "3pm" but does not specify the date.
+
+Passage [1] provides the clearest and most specific deadline for posting the EHR System Configuration outputs, which is July 17, 2025, at noon. 
+
+Final: 2025-07-17 12:00
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer exactly matches the gold answer in terms of date, time, and format. There is no discrepancy in the information provided, and the answer is presented in the required format (YYYY-MM-DD HH:MM). Since the answer is identical to the gold answer, it is considered correct.
+
+Final: Correct
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid-meta}}{hybrid-meta}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_20160  Msg_977  Msg_2430  Msg_19009  Msg_26744
+Msg_18858  Msg_15442  Msg_27744  Msg_14729  Msg_18868
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The question asks for the deadline for posting the EHR System Configuration outputs in the format YYYY-MM-DD HH:MM. 
+
+From the retrieved passages, we can identify relevant information about the deadline. In passage [1], User_6 mentions, "@IntegrationTeam post EHR System Configuration outputs here by noon." This indicates a deadline of noon on the day mentioned, which is July 17, 2025. However, this is not in the exact format requested (YYYY-MM-DD HH:MM). 
+
+Passage [5] mentions, "Field confirmation today is too late; templates will lag validation. Biggest risk imo: stale mappings, not the Thursday deadline." This suggests that the deadline was on a Thursday, but it does not specify the exact date or time.
+
+Passage [2] states, "Like EHR System Configuration—confirm Thurs." This supports the idea that the deadline was on a Thursday, but again, it does not provide a specific date or time.
+
+Passage [8] mentions, "noon tomorrow feels too tight for EHR table validation." This implies that the deadline was on a Thursday, and the next day (Friday) was considered too late, but it does not provide a specific date or time.
+
+Based on the information provided, the only specific date mentioned is July 17, 2025, with a time of noon. However, this date does not align with the Thursday reference in other passages. Therefore, the exact deadline in the requested format is not clearly supported by the retrieved passages.
+
+Final: The deadline for posting the EHR System Configuration outputs is not clearly supported by the retrieved passages in the requested format.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer indicates that the deadline is not clearly supported by the retrieved passages, which implies that the exact deadline in the required format (YYYY-MM-DD HH:MM) was not found or could not be determined. This does not match the gold answer, which provides a specific date and time. The agent's response does not provide the correct deadline in the required format, so it is not considered correct.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsection{Finance / \texorpdfstring{\texttt{term\_ambiguity\_14}}{term-ambiguity-14} (test)}
+\label{case:finance-term-ambiguity-14}
+
+\noindent\textbf{Question}\par\nopagebreak
+\begin{CaseTranscript}
+What is the deadline for financial operations to confirm which sources can commit to the standard format in the context of Risk: Formatting Inconsistencies?
+\end{CaseTranscript}
+
+\noindent\textbf{Reference answer}\par\nopagebreak
+\begin{CaseTranscript}
+2025-07-29
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_23904} (User\_7, Data Analyst)}\par\nopagebreak
+\begin{CaseTranscript}
+Formatting drift is now the main risk, and I’d like us to lock the template rules before it spreads further. In **Project Northstar**, a similar column-rename issue looked small until reconciliation started failing; we saved time only after owners signed off on one structure.  
+
+I’m asking Finance Ops, BI, and report owners to review the spec here: http://sharepoint/financial_reporting_automation/risk:_formatting_inconsistencies_spec and confirm which sources can commit to the standard format by **July 29**. Once we have that list, I can tighten validation and reduce manual cleanup.
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid}}{hybrid}}
+Saved verdict \texttt{Correct}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_21635  Msg_23904  Msg_1545  Msg_12729  Msg_8367
+Msg_28203  Msg_26793  Msg_29957  Msg_28673  Msg_5125
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+Final: The deadline for financial operations to confirm which sources can commit to the standard format in the context of Risk: Formatting Inconsistencies is **July 29**. This is explicitly mentioned in passage [2], where User_7 states, "I’m asking Finance Ops, BI, and report owners to review the spec... and confirm which sources can commit to the standard format by **July 29**."
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer correctly identifies the deadline as July 29 and provides the necessary context about the sources involved and the reference to passage [2]. The date format differs slightly (July 29 vs. 2025-07-29), but this is a common variation in date representation and does not alter the meaning. The core information matches the gold answer, and the reference to the source of the information is consistent.
+
+Final: Correct
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{hybrid-meta}}{hybrid-meta}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_23904  Msg_12729  Msg_28673  Msg_1545  Msg_8367
+Msg_1263  Msg_5022  Msg_29957  Msg_5125  Msg_21635
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+The question asks for the deadline for financial operations to confirm which sources can commit to the standard format in the context of Risk: Formatting Inconsistencies. 
+
+From the retrieved passages, multiple messages mention the need for confirmation from Finance and other stakeholders, with a specific deadline mentioned in passage [1]. In that message, User_7 (Data Analyst) states, "I’m asking Finance Ops, BI, and report owners to review the spec here: http://sharepoint/financial_reporting_automation/risk:_formatting_inconsistencies_spec and confirm which sources can commit to the standard format by **July 29**." This directly provides the deadline as July 29.
+
+Final: July 29
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer provides the deadline as "2025-07-29," which is a specific date in the format "YYYY-MM-DD." The agent's answer is "July 29," which is a valid paraphrase of the date but lacks the year and the month format. While "July 29" could be interpreted as referring to July 29, 2025, it is not explicitly stated, and the format differs from the gold answer. Therefore, the agent's answer is not an exact match in terms of format or specificity.
+
+Final: Incorrect
+\end{CaseTranscript}
+
+\subsection{Technology / \texorpdfstring{\texttt{multi\_hop\_30}}{multi-hop-30} (dev)}
+\label{case:technology-multi-hop-30}
+
+\noindent\textbf{Question}\par\nopagebreak
+\begin{CaseTranscript}
+What aspect of offline replay is enforced by the backend according to the architecture design spec?
+\end{CaseTranscript}
+
+\noindent\textbf{Reference answer}\par\nopagebreak
+\begin{CaseTranscript}
+offline retry cutoff and stale replay rejection
+\end{CaseTranscript}
+
+\noindent\textbf{Source message \texttt{Msg\_21540} (User\_7, Software Engineer)}\par\nopagebreak
+\begin{CaseTranscript}
+The contract needs sharper ownership before UI work hardens. Are we sure event timing is platform-owned, and offline replay is backend-enforced in http://sharepoint/emergencyresponseagent/architecture_design_spec?
+
+I’d freeze:
+- platform: event ordering and timing guarantees
+- backend: offline retry cutoff and stale replay rejection
+- incident-response: handoff state definitions only
+
+If those three stay split any further, QA will keep finding ambiguous failure paths.
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{lightmem-pre}}{lightmem-pre}}
+Saved verdict \texttt{Correct}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_23111  Msg_27579  Msg_7638  Msg_3491  Msg_29212
+Msg_27264  Msg_1776  Msg_10391  Msg_27495  Msg_21540
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+Final: The aspect of offline replay enforced by the backend according to the architecture design spec is the offline retry cutoff and stale replay rejection.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The agent's answer directly matches the gold answer in both content and structure, restating the same key elements: "offline retry cutoff" and "stale replay rejection." Since the agent's answer is a verbatim repetition of the gold answer, it is correct and conveys the same meaning without any deviation or ambiguity.
+
+Final: Correct
+\end{CaseTranscript}
+
+\subsubsection{\texorpdfstring{\texttt{lightmem}}{lightmem}}
+Saved verdict \texttt{Incorrect}.
+
+\noindent\textbf{Top-10 message IDs}\par\nopagebreak
+\begin{CaseTranscript}
+Msg_7638  Msg_7747  Msg_23111  Msg_20646  Msg_5333
+Msg_27495  Msg_29212  Msg_29252  Msg_27579  Msg_28693
+\end{CaseTranscript}
+
+\noindent\textbf{Full model output}\par\nopagebreak
+\begin{CaseTranscript}
+Final: The aspect of offline replay enforced by the backend according to the architecture design spec is the explicit opt-in for raw replay, with the policy version and enum state preserved in the summary payload. This ensures that replay is limited to terminal states and does not involve full-thread replay unless explicitly opted in.
+\end{CaseTranscript}
+
+\noindent\textbf{Full judge output}\par\nopagebreak
+\begin{CaseTranscript}
+The gold answer specifies that the backend enforces "offline retry cutoff and stale replay rejection" as aspects of offline replay. The agent's answer, however, discusses "explicit opt-in for raw replay" and focuses on policy version and enum state preservation, which are not mentioned in the gold answer. These concepts are distinct and do not align with the specified aspects in the gold answer. Therefore, the agent's answer does not match the intended meaning of the question.
+
+Final: Incorrect
+\end{CaseTranscript}

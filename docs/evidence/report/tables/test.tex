@@ -1,0 +1,20 @@
+\begin{table}[t]
+\caption{Held-out test accuracy (\%) across all 8 frozen configurations (\(n=536\)), broken down by question category. Best score per column is in \textbf{bold}.}
+\label{tab:test}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.00in}rrrrrrr@{}}
+\toprule
+Method & \makecell[r]{Overall\\($n=536$)} & \makecell[r]{Multi-hop\\(137)} & \makecell[r]{Update\\(80)} & \makecell[r]{Temporal\\(122)} & \makecell[r]{User-imp.\\(36)} & \makecell[r]{Ambiguity\\(79)} & \makecell[r]{Abstention\\(82)} \\
+\midrule
+\textbf{BM25} & \textbf{33.21} (178) & 27.74 & \textbf{32.50} & 22.95 & 33.33 & 13.92 & \textbf{76.83} \\
+\textbf{E5 Dense} & 27.24 (146) & 24.82 & 20.00 & 12.30 & 36.11 & 20.25 & 63.41 \\
+\textbf{Hybrid} & 30.60 (164) & 26.28 & 31.25 & 18.03 & 36.11 & 17.72 & 65.85 \\
+\textbf{Hybrid-meta} & 33.02 (177) & 27.74 & \textbf{32.50} & 19.67 & 33.33 & \textbf{25.32} & 69.51 \\
+\textbf{Dense X} & 29.10 (156) & 22.63 & 13.75 & \textbf{31.97} & 27.78 & 17.72 & 62.20 \\
+\textbf{Dense X + meta} & 31.16 (167) & 24.82 & 13.75 & 31.15 & 30.56 & 20.25 & 69.51 \\
+\textbf{HippoRAG 2@0.90} & 30.97 (166) & \textbf{28.47} & 27.50 & 14.75 & \textbf{41.67} & 24.05 & 64.63 \\
+\textbf{HippoRAG 2@0.90 + meta} & 31.16 (167) & 27.74 & 28.75 & 15.57 & 38.89 & 24.05 & 65.85 \\
+\bottomrule
+\end{tabularx}
+\end{table}

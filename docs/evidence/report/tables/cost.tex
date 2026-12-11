@@ -1,0 +1,18 @@
+\begin{table}[t]
+\caption{Non-overlapping GPU-hour accounting (verified lower bound: 102.70 GPU-h) and offline build costs. Note: the two left-hand views partition the same 102.70 GPU-h total and must not be summed.}
+\label{tab:cost}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{1.18in}r>{\raggedright\arraybackslash}p{1.02in}r>{\raggedright\arraybackslash}X@{}}
+\toprule
+Execution Stage View & GPU-h & Method Family View & GPU-h & Offline Build Scale (4 Domains, 120k Msgs) \\
+\midrule
+Baseline 715 full (BM25 + E5) & 3.59 & Early main (BM25/E5/reply/struct) & 13.35 & BM25: 2.6s CPU; E5: \textasciitilde62s/worker \\
+Frozen test runs (Hybrid/DenseX/Hippo) & 10.83 & Dense X (all stages) & 8.95 & 500,286 units; 40.5M tokens; 503 fallbacks \\
+Dev QA \& exploratory evaluation & 15.10 & RAPTOR (all stages) & 4.46 & 139k leaves + 12.5k summaries; 10.6M tokens \\
+Pilots, debugging \& preflight & 2.41 & HippoRAG 2 (all stages) & 31.33 & Full OpenIE + PPR (dedup build tokens N/A) \\
+Offline build, recovery \& mixed export & 70.77 & LightMem (all stages) & 43.23 & 127k post-sleep facts; 99.3M tokens \\
+\textbf{Total Recorded Lower Bound} & \textbf{102.70} & \emph{Subset: 20 non-zero exit stages} & \emph{26.44} & \emph{All 10,016 saved QA records: 0 errors, 0 unclear} \\
+\bottomrule
+\end{tabularx}
+\end{table}

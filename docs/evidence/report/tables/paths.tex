@@ -1,0 +1,19 @@
+\begin{table}[t]
+\caption{Summary of online and offline retrieval/memory paths unified in GroupMem.}
+\label{tab:paths}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{.75in}>{\raggedright\arraybackslash}p{.70in}>{\raggedright\arraybackslash}p{1.26in}>{\raggedright\arraybackslash}p{1.06in}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Path Family & Memory Unit & Indexing / Construction & Score Projection to Source Messages & Metadata Intervention \\
+\midrule
+\textbf{BM25 / E5} & Raw message & Lexical tokens / E5-small-v2 vectors & Direct 1-to-1 & None (content baselines) \\
+\textbf{Bounded Reply} & Raw message + reply edges & Same-group \texttt{reply\_to} graph (\(\le 2\) hops) & Direct (protect top-8, replace \(\le 2\)) & Reply structure only \\
+\textbf{Hybrid / Hybrid-meta} & Raw message & BM25 + E5 (+ scoped BM25 branch) & Direct RRF (\(k=60\), depth 50) & \textbf{Pool-expanding} 3rd branch \\
+\textbf{Dense X} \cite{densex} & Atomic propositions & Qwen3-8B extraction + E5 vectors (503 fallbacks) & Max proposition cosine per parent msg & \textbf{Fixed-pool} RRF rerank \\
+\textbf{RAPTOR} \cite{raptor} & Recursive summary tree & 100-tok leaves, UMAP+GMM, Qwen summaries (\(\le 5\) lvls) & Max score propagated from ancestors/leaves & \textbf{Fixed-pool} RRF rerank \\
+\textbf{LightMem} \cite{lightmem} & Consolidated LTM facts & Per-group LLMLingua-2 (.6) + STM + Qwen sleep & Ranked facts expanded to tracked source IDs & \textbf{Fixed-pool} RRF rerank \\
+\textbf{HippoRAG 2} \cite{hipporag2} & Phrase-passage graph & Qwen OpenIE + E5 synonym edges + PPR (\(\alpha=0.5\)) & Passage PPR ranks expanded to source IDs & \textbf{Fixed-pool} RRF rerank \\
+\bottomrule
+\end{tabularx}
+\end{table}

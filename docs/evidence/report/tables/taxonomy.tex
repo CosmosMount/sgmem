@@ -1,0 +1,23 @@
+\begin{table}[t]
+\caption{Primary failure taxonomy on the stratified dev audit (\(n=38\) failed records across 24 questions). Structural errors (F1--F6) comprise 36.84\% of all audited failures and 41.18\% of non-judge task failures (\(n=34\)).}
+\label{tab:taxonomy}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{1.25in}rrrr@{}}
+\toprule
+Code & Failure Category & \makecell[r]{Primary\\Count} & \makecell[r]{\% Audited\\($n=38$)} & \makecell[r]{\% Task\\($n=34$)} & \makecell[r]{Any-Label\\Count} \\
+\midrule
+\textbf{F1} & Speaker confusion & 1 & 2.63\% & 2.94\% & 3 \\
+\textbf{F2} & Group / channel confusion & 3 & 7.89\% & 8.82\% & 3 \\
+\textbf{F3} & Opinion attribution error & 2 & 5.26\% & 5.88\% & 2 \\
+\textbf{F4} & Missing reply context & 3 & 7.89\% & 8.82\% & 3 \\
+\textbf{F5} & Temporal / update error & 5 & 13.16\% & 14.71\% & 6 \\
+\textbf{F6} & Cross-participant reasoning & 0 & 0.00\% & 0.00\% & 0 \\
+\emph{Subtotal} & \emph{Structural (F1--F6)} & \emph{14} & \emph{36.84\%} & \emph{41.18\%} & \emph{17} \\
+\midrule
+\textbf{F7} & Other retrieval miss & 9 & 23.68\% & 26.47\% & 10 \\
+\textbf{F8} & QA reading / reasoning error & 11 & 28.95\% & 32.35\% & 11 \\
+\textbf{F9} & Judge / reference dispute & 4 & 10.53\% & --- & 4 \\
+\bottomrule
+\end{tabularx}
+\end{table}

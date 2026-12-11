@@ -1,0 +1,188 @@
+% Main prose follows the supplied Gemini manuscript; edit this file for team revisions.
+\section{Introduction}\label{introduction}
+
+Long-term conversational memory enables language-model agents to answer questions grounded in interaction histories that far exceed a single context window. While retrieval-augmented generation (RAG) provides a standard mechanism for selecting relevant passages prior to generation \cite{rag}, multi-party group chats introduce structural ambiguities that flat document collections rarely exhibit. Across parallel channels and evolving project phases, semantically similar statements may belong to different speakers, audiences, or decision timelines. GroupMemBench formalizes these challenges through synthetic multi-channel histories and six memory-oriented question categories \cite{groupmembench}.
+
+Standard content-based retrievers---such as BM25 for lexical matching \cite{bm25} and E5 for dense semantic similarity \cite{e5}---provide essential reference points, yet both operate over flattened message text. Appending speaker, channel, and timestamp headers only \emph{after} retrieval cannot rescue a target message that was never ranked into the top-\(K\) context. Conversely, aggressively compressing or rewriting group chats into offline propositions, hierarchical summaries, or consolidated facts risks stripping away the exact phrasing, speaker attribution, and temporal cues needed for multi-party reasoning.
+
+In this work, we conduct a disciplined, end-to-end study of speaker- and group-aware conversational memory under a unified local evaluation protocol. Rather than treating retrieval and memory architectures as incompatible black boxes, we introduce \textbf{GroupMem}, a modular architecture that normalizes every message with its public conversational fields and routes interchangeable online retrievers and offline memory indexes through a shared source-projection, prompt-construction, and judging contract. Crucially, our investigation is driven by a structured failure audit of baseline errors rather than ad-hoc method stacking. Our contributions are threefold:
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  \textbf{Structured Baseline Audit (Section 3):} We reproduce BM25 and local E5-dense baselines across all 715 GroupMemBench questions and audit a stratified 24-question (38-failure) development sample, quantifying the split between structural retrieval failures (F1--F6), generic retrieval misses (F7), reader/reasoning errors (F8), and judge disputes (F9).
+\item
+  \textbf{Unified Architecture \& Dual Metadata Interventions (Section 4):} We integrate online lexical/dense retrieval, bounded reply expansion, and four adapted memory families (Dense X, RAPTOR, LightMem, HippoRAG 2) under a single top-10 source-message contract, contrasting \emph{pool-expanding} metadata fusion (\texttt{hybrid-meta}) against \emph{fixed-pool} metadata reranking for indexed memories.
+\item
+  \textbf{Controlled Empirical \& Efficiency Findings (Sections 5--7):} Across 536 held-out test questions, 32 development conditions, and 102.70 recorded GPU-hours, we demonstrate that public metadata yields conditional gains paired with non-trivial evidence displacement, that raw source messages outperform abstracted memory units under matched 3,500-token budgets, and that lightweight lexical/hybrid paths dominate heavy offline LLM memory builders in quality per GPU-hour.
+\end{enumerate}
+
+\section{Related Work and Positioning}\label{related-work-and-positioning}
+
+Retrieval-augmented generation \cite{rag} traditionally retrieves unstructured text chunks using sparse lexical scoring (BM25 \cite{bm25}) or dense bi-encoders (E5 \cite{e5}), often combining ranked lists via reciprocal rank fusion (RRF \cite{rrf}). To overcome the granularity and reasoning limits of flat chunking, recent memory architectures transform raw histories offline into richer representations: \textbf{Dense X} decomposes passages into atomic propositions \cite{densex}; \textbf{RAPTOR} builds recursive abstractive summary trees via UMAP and Gaussian mixture clustering \cite{raptor}; \textbf{LightMem} applies compression, topic segmentation, and offline sleep consolidation over short- and long-term fact stores \cite{lightmem}; and \textbf{HippoRAG 2} constructs phrase-passage knowledge graphs traversed via personalized PageRank \cite{hipporag2}.
+
+GroupMemBench \cite{groupmembench} shifts this setting to multi-party group chats where provenance (speaker, role, channel, phase, topic, reply links, and timestamps) is central to correctness. Existing memory systems rarely evaluate how offline abstraction interacts with multi-party provenance under a strictly identical downstream reader and context budget. GroupMem bridges this gap by adapting Dense X, RAPTOR, LightMem, and HippoRAG 2 to a shared source-message projection interface powered by local Qwen3-8B \cite{qwen3} and E5-small-v2 \cite{e5}. We emphasize that our local open-model implementations and source-projection adapters are controlled architectural adaptations rather than exact reproductions of each paper's original commercial-model setup; all underlying algorithms retain their original attribution.
+
+\section{Baseline Reproduction and Failure Diagnosis}\label{baseline-reproduction-and-failure-diagnosis}
+
+\subsection{Controlled Local Protocol}\label{controlled-local-protocol}
+
+We evaluate on GroupMemBench (commit \texttt{461f00c}), which spans four enterprise domains---Finance, Technology, Healthcare, and Manufacturing---each containing 30,000 visible messages (120,000 total) and 715 questions (214, 213, 130, and 158 per domain). Using seed 42, we construct a fixed domain- and category-stratified split into \textbf{179 development} and \textbf{536 held-out test} questions. Both partitions query the full visible history of their respective domains because released questions do not include query timestamps; thus, our test split evaluates held-out questions rather than unseen conversations.
+
+To ensure fair comparison without paid APIs, all experiments share a single local backbone: \textbf{Qwen3-8B} (revision \texttt{b968826}, non-thinking mode, temperature 0.2, top-\(p\) 1.0, seed 42) for both answering (512-token limit) and benchmark-style LLM judging (256-token limit), and \textbf{E5-small-v2} (revision \texttt{ffb93f3}) for dense embeddings. During indexing, baselines encode message content only; during querying, public \texttt{asking\_user\_id} is prefixed when present (without hard speaker filtering). After retrieval, top-10 unique source messages are formatted with their public metadata headers (\texttt{user}, \texttt{speaker\_role}, \texttt{channel}, \texttt{phase\_name}, \texttt{topic}, \texttt{timestamp}, \texttt{reply\_to}, \texttt{msg\_node}) and passed to the answer model. Reference answers enter only the judge prompt. Official accuracy counts only strict \texttt{Correct} judgments; unparseable or truncated responses remain in the denominator.
+
+\subsection{Baseline Performance and Complementarity}\label{baseline-performance-and-complementarity}
+
+Across all 715 questions, BM25 achieves \textbf{32.73\%} (234/715) versus \textbf{28.53\%} (204/715) for E5-dense (+4.20 pp, exact two-sided McNemar \(p=0.0371\)). On the 536 held-out test questions, BM25's advantage widens to \textbf{33.21\%} (178/536) versus \textbf{27.24\%} (146/536), with 83 BM25-only and 51 Dense-only correct answers (+5.97 pp, \(p=0.0072\)). On the 179-question dev split, the two are statistically indistinguishable (BM25 31.28\% vs.~Dense 32.40\%; 29 vs.~31 discordant pairs, \(p=0.897\)). Crucially, the 194 discordant pairs across the full benchmark (112 BM25-only, 82 Dense-only) demonstrate strong complementarity: BM25 excels on exact entities, dates, and \texttt{abstention}/\texttt{temporal} cues, whereas E5-dense recovers semantically paraphrased evidence in \texttt{term\_ambiguity} (20.25\% vs.~13.92\% on test).
+
+\subsection{Stratified Failure Taxonomy (Dev Audit)}\label{stratified-failure-taxonomy-dev-audit}
+
+To understand \emph{why} content-only baselines fail before designing repairs, we drew a deterministic quota sample of 24 development questions (one per domain \(\times\) category cell with at least one baseline error), yielding 48 baseline outputs and \textbf{38 failed records} (21 BM25, 17 Dense; 15.57\% of all 244 dev failures). Through AI-assisted source-message auditing of 61 linked messages (note: without independent human adjudication), each failure was assigned a primary taxonomy label (F1--F9) and failure stage.
+
+\input{tables/taxonomy}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/failure_taxonomy.pdf}
+\caption{Primary failure labels and stages in the 38-record development audit. Structural labels F1--F6 account for 14/38 failures; the sample is AI-assisted and not independently human-adjudicated.}
+\label{fig:failure_taxonomy}
+\end{figure}
+
+Two diagnostic findings directly shaped our system design:
+\begin{enumerate}
+\tightlist
+\item \textbf{Retrieval and structure are major bottlenecks, but not the only ones.} By stage, 36.84\% (14/38) of failures occur purely in retrieval, 31.58\% (12/38) in QA reading/reasoning, 21.05\% (8/38) in mixed retrieval-QA, and 10.53\% (4/38) in judge disputes. Even when a target message is retrieved, Qwen3-8B can still misread dates or abstain.
+\item \textbf{Graph reachability alone is insufficient.} Among 28 audited failures with identifiable positive target messages, baseline top-10 covered 6/28; expanding 2 hops along same-group \texttt{reply\_to} links raised reachability to 10/28. However, on the 15 BM25-specific dev failures with positive targets, formal bounded reply expansion (\texttt{bm25-reply}) moved target top-10 coverage from 4/15 to 5/15 while leaving dev QA accuracy completely unchanged at 56/179 (+0/−0), and an order-aware variant (\texttt{bm25-reply-order}) added only +1 question (57/179). Because reply links alone rarely displaced high-scoring lexical distractors from wrong groups or speakers, we pivoted toward explicit \textbf{public-metadata scoping} and \textbf{structured memory representations}.
+\end{enumerate}
+
+\section{GroupMem: Unified Architecture and Memory Paths}\label{groupmem-unified-architecture-and-memory-paths}
+
+GroupMem decouples \emph{how} memories are indexed and ranked from \emph{how} evidence is presented to the reader. Every message is normalized into a domain-scoped record containing \texttt{(id,\ content,\ speaker,\ role,\ group,\ timestamp,\ reply\_to,\ phase\_name,\ topic)}. Online retrievers and offline memory indexes act as interchangeable ranking paths that all project their candidates back to unique original source message IDs before entering the shared top-10 QA and judging pipeline (Figure 2).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/groupmem_architecture.pdf}
+\caption{GroupMem shares a source-message interface across online retrieval and offline memory paths. The scoped online branch expands the candidate pool; offline metadata reranking operates within the projected top-50 pool. Reference answers enter only the judge.}
+\label{fig:groupmem_architecture}
+\end{figure}
+
+\subsection{\texorpdfstring{Online Retrieval and Pool-Expanding Metadata Fusion (\texttt{hybrid-meta})}{Online Retrieval and Pool-Expanding Metadata Fusion (hybrid-meta)}}\label{online-retrieval-and-pool-expanding-metadata-fusion-hybrid-meta}
+
+To exploit lexical-semantic complementarity while enforcing multi-party structure, our primary online intervention fuses three ranked lists (depth \(\max(50, K) = 50\) each) using equal-weight reciprocal rank fusion (\(k=60\)): \[s_{\text{RRF}}(m) = \sum_{l:\, m \in l} \frac{1}{60 + r_l(m)},\] where \(r_l(m)\) is the 1-based rank of message \(m\) in list \(l\), with ties broken by stable corpus order.
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Content Hybrid (\texttt{hybrid}):} Fuses full-corpus BM25 and E5-dense lists (candidate union \(\le 100\)).
+\item
+  \textbf{Metadata-Aware Hybrid (\texttt{hybrid-meta}):} Adds a third, \textbf{metadata-scoped BM25 branch} over the full domain corpus (candidate union \(\le 150\)). A deterministic query parser matches visible group, phase, and topic names (preferring longest non-overlapping matches) and explicit speaker/role targets (binding first-person pronouns to \texttt{asking\_user\_id} only under personal-state predicates). Matched metadata names are stripped from the residual query, and BM25 scores only messages satisfying the active scope/person mask with a positive residual score. If no valid scoped list is produced, \texttt{hybrid-meta} gracefully falls back to the two content branches.
+\end{itemize}
+
+Crucially, \texttt{hybrid-meta} is a \textbf{pool-expanding} intervention: it can pull a structurally matching message from anywhere in the 30,000-message domain into the top-10 context, even if content-only BM25 and E5 both missed it. For diagnostic comparison on dev, we also implemented bounded reply expansion (\texttt{bm25-reply}, protecting top-8 and gating at most 2 tail replacements within 2 same-group hops) and six lexical structure ablations (\texttt{bm25-fields}, \texttt{bm25-scope}, \texttt{bm25-person}, \texttt{bm25-time}, \texttt{bm25-scope-reply}, \texttt{bm25-focus}).
+
+\subsection{Offline Memory Families and Fixed-Pool Metadata Reranking}\label{offline-memory-families-and-fixed-pool-metadata-reranking}
+
+To test whether richer offline memory representations outperform message-level retrieval, we adapted four published memory families to the exact same top-10 source-message contract (detailed construction diagrams and hyperparameters are provided in Appendix A):
+
+\input{tables/paths}
+
+Unlike \texttt{hybrid-meta}, metadata integration for all four offline memory families operates as \textbf{fixed-pool reranking} (\texttt{memory\ +\ meta}): each base memory retriever first projects up to 50 unique source messages; the public metadata parser then extracts the matching subsequence \emph{within that same 50-message pool} and fuses the base ranking with the metadata subsequence via RRF (\(k=60\)). This isolates pure reranking effects (promoting ranks 11--50 into top-10) without altering the underlying memory index's recall ceiling.
+
+\section{Experimental Results}\label{experimental-results}
+
+\subsection{Selection Protocol and Frozen Test Results}\label{selection-protocol-and-frozen-test-results}
+
+To prevent unconstrained test-set tuning, we followed a pre-registered dev-first selection protocol. On November 21, \texttt{hybrid-meta} (65/179) outperformed all seven structured dev candidates and \texttt{hybrid} (62/179), freezing \texttt{hybrid} and \texttt{hybrid-meta} for held-out test evaluation. For the offline memory families, selection proceeded in two documented stages due to staggered build completion: on November 25, among the two families with completed dev evaluations (Dense X vs.~RAPTOR), Dense X was selected (55 vs.~54 with metadata; 52 vs.~48 base) and frozen for test; on November 28, once all four memory families completed dev evaluation, HippoRAG 2 at synonym threshold 0.90 achieved the highest dev accuracy (59/179 with metadata, 57/179 base) and was frozen for test. Because RAPTOR and LightMem underperformed competing families on dev, we restrict their evaluation to the 179-question dev split. We note transparently that because baseline BM25/Dense test scores existed prior to memory freezes, the cross-family test table reflects sequential frozen evaluations rather than a single simultaneous blind selection.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/test_results_and_churn.pdf}
+\caption{Held-out test results on 536 questions (left) and Hybrid-meta gains and losses relative to Hybrid by question category (right). Positive net changes coexist with substantial two-way answer changes.}
+\label{fig:test_results_and_churn}
+\end{figure}
+
+\input{tables/test}
+
+\input{tables/paired}
+
+Three core empirical patterns emerge from Tables 3 and 4:
+\begin{enumerate}
+\tightlist
+\item \textbf{Metadata consistently yields positive net shifts, but with substantial two-way churn and no statistical superiority over BM25.} Adding the scoped branch lifts \texttt{hybrid} by +13 questions (35 gains vs.~22 losses, \(p=0.111\)), driven by \texttt{term\_ambiguity} (+6 net: 10 gained, 4 lost) and \texttt{abstention} (+3 net), as well as strong domain gains in Manufacturing (+8: 36→44/118) and Finance (+7: 53→60/161) offset by slight dips in Technology (−1) and Healthcare (−1). Yet \texttt{hybrid-meta} (177) remains one question shy of plain BM25 (178, \(p=1.00\)), with 56 gains and 57 losses between them.
+\item \textbf{Pool expansion outperforms fixed-pool reranking, though both hit ceilings.} \texttt{Hybrid-meta} (+13) and \texttt{Dense\ X\ +\ meta} (+11, \(p=0.0895\)) recover double-digit net questions, whereas \texttt{HippoRAG\ 2\ +\ meta} moves by only +1 (+12/−11, \(p=1.00\)). Because fixed-pool reranking cannot rescue evidence outside the base top-50, its impact is bounded by the upstream index's recall.
+\item \textbf{Distinct representations exhibit specialized category strengths.} Plain BM25 dominates \texttt{abstention} (76.83\%), \texttt{hybrid-meta} leads \texttt{term\_ambiguity} (25.32\%, nearly doubling BM25's 13.92\%), \texttt{Dense\ X} surges on \texttt{temporal} (31.97\% vs.~BM25's 22.95\%) because atomic propositions isolate standalone date/deadline statements, and \texttt{HippoRAG\ 2} leads \texttt{user\_implicit} (41.67\%) and \texttt{multi\_hop} (28.47\%).
+\end{enumerate}
+
+\subsection{Development-Set Mechanism Ablations: Why Offline Abstraction Underperforms}\label{development-set-mechanism-ablations-why-offline-abstraction-underperforms}
+
+Our 32 development-set conditions (\(n=179\)) expose \emph{why} complex offline memory pipelines struggled to beat simple lexical/hybrid retrieval under local 8B models (Table 5):
+
+\input{tables/dev_ablation}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Naive metadata concatenation fails; structured scoping works.} Simply prepending metadata fields into BM25 text (\texttt{bm25-fields}, 55/179) dilutes term statistics, whereas separating a scoped lexical branch via RRF (\texttt{bm25-scope} 62, \texttt{bm25-person} 64, \texttt{hybrid-meta} 65) consistently improves dev accuracy.
+\item
+  \textbf{Offline abstraction introduces severe information loss.} In RAPTOR, propagating scores from abstractive summaries drops dev accuracy by 8 questions relative to leaf-only retrieval (48 vs.~56). In LightMem, sleep consolidation alters the top-10 set on all 179 dev questions (mean overlap 4.14/10) and drops accuracy from 46 to 35---collapsing \texttt{multi\_hop} from 12/45 to 3/45. In Dense X, Qwen3-8B proposition extraction (52) fails to beat simple regex sentence splitting (54).
+\item
+  \textbf{Raw source messages significantly outperform native abstracted units at equal token budgets.} Under an identical 3,500-token context budget, feeding original source messages (\texttt{-raw-budget}) beats feeding native memory units (\texttt{-native}) by +18 questions for Dense X (\(p=0.0175\)) and +16 for LightMem (\(p=0.0139\)), even though LightMem's native arm packs nearly twice as many units per prompt (median 38 vs.~21 units at \textasciitilde3,430 tokens). Preserving verbatim conversational context and full provenance headers outweighs higher unit density.
+\end{itemize}
+
+\section{Source-Linked Error and Mechanism Analysis}\label{source-linked-error-and-mechanism-analysis}
+
+Aggregate counts conceal why individual answers flip. Tracing full source-to-judgment trajectories across six verified cases illustrates four concrete mechanisms:
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  \textbf{Evidence Recovery via Metadata Scoping (\texttt{Technology/multi\_hop\_24}, test; \texttt{Healthcare/multi\_hop\_48}, dev):} In \texttt{multi\_hop\_24}, content-only \texttt{hybrid} omits \texttt{Msg\_27529} (authored by \texttt{User\_13} in topic \emph{Data Integration Setup}) from top-10 and abstains. \texttt{Hybrid-meta} brings \texttt{Msg\_27529} to rank 5, enabling Qwen3-8B to extract all three required fallback clauses (\emph{exception lane}, \emph{named owner}, \emph{last approved schema-hash}). Similarly, on dev \texttt{multi\_hop\_48}, plain BM25 retrieves a wrong speaker (\texttt{Nurse\ Leader}) and E5-dense retrieves a \texttt{Health\ IT\ Specialist} from the wrong project; adding the role-scoped branch (\texttt{bm25-person} / \texttt{hybrid-meta}) lifts the true \texttt{Msg\_24002} from rank 27 to rank 3/4 and flips the answer to correct.
+\item
+  \textbf{Evidence Displacement (\texttt{Technology/term\_ambiguity\_30}, test):} Metadata scoping is double-edged. In \texttt{term\_ambiguity\_30}, \texttt{Msg\_1010}---which explicitly specifies \emph{``QA owns the 5--10 edge cases''}---sits at rank 10 under \texttt{hybrid} (answered correctly as \texttt{5–10}). Under \texttt{hybrid-meta}, competing scoped messages push \texttt{Msg\_1010} out of the top-10 window, causing the model to abstain.
+\item
+  \textbf{Reader Interference Despite Rank-1 Evidence (\texttt{Healthcare/temporal\_23}, test):} In \texttt{temporal\_23}, the exact deadline message (\texttt{Msg\_20160}, \emph{2025-07-17 12:00}) holds rank 1 in \emph{both} \texttt{hybrid} and \texttt{hybrid-meta}. However, \texttt{hybrid-meta} introduces \texttt{Msg\_26744} (a different \emph{noon} deadline from 2025-07-22 in the same group) at rank 5; confronted with conflicting Thursday/noon cues, Qwen3-8B abstains under \texttt{hybrid-meta} while answering correctly under \texttt{hybrid}.
+\item
+  \textbf{Judge Variance and Sleep Attenuation (\texttt{Finance/term\_ambiguity\_14}, test; \texttt{Technology/multi\_hop\_30}, dev):} In \texttt{term\_ambiguity\_14}, \texttt{Msg\_23904} ranks \#2 (\texttt{hybrid}) and \#1 (\texttt{hybrid-meta}), and both arms identify \texttt{July\ 29}. The LLM judge accepts \texttt{hybrid}'s verbose answer citing passage {[}2{]} as equivalent to \texttt{2025-07-29}, but rejects \texttt{hybrid-meta}'s concise \texttt{July\ 29} for omitting the year---confirming non-trivial judge sensitivity (F9). Finally, in dev \texttt{multi\_hop\_30}, \texttt{lightmem-pre} places \texttt{Msg\_21540} (\emph{offline retry cutoff and stale replay rejection}) at rank 10 and answers verbatim; after sleep consolidation, \texttt{Msg\_21540} drops completely outside the top-50 projection, and the model hallucinates an unrelated replay policy.
+\end{enumerate}
+
+\section{Computational Efficiency, Cost, and Limitations}\label{computational-efficiency-cost-and-limitations}
+
+\subsection{Resource Accounting and Quality-versus-Cost Trade-offs}\label{resource-accounting-and-quality-versus-cost-trade-offs}
+
+We measure GPU cost as non-overlapping single-GPU process wall-clock residence (including model loading, CPU waits, and recorded retries). Across all archived project stages, our verified lower bound is \textbf{102.70 GPU-hours}---exceeding the Topic 12 \texttt{\textless{}\ 50\ GPU\ hours} guideline. Breaking this total down transparently reveals that \textbf{online evaluation was lightweight, while offline LLM memory construction and recovery drove the budget overrun} (Table 6).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/quality_vs_cost.pdf}
+\caption{Observed quality and recorded compute (left), with each point explicitly labeled by accounting scope; costs are not a controlled equal-work comparison. The right panel partitions the same 102.70 recorded GPU-hours into five non-overlapping stages, including mixed build/recovery/export work.}
+\label{fig:quality_vs_cost}
+\end{figure}
+
+\input{tables/cost}
+
+\textbf{Efficiency Choices and Quality-vs.-Cost Takeaway:}
+\nopagebreak[4]
+\begin{itemize}
+\tightlist
+\item \textbf{Bounded online design:} We deliberately capped RRF candidate depth at 50, reply expansion at 2 hops (worst-case 720 edge checks, \(\le 2\) tail replacements), and answer/judge outputs at 512/256 tokens. On held-out test, adding the metadata branch increased wall-clock time from \textbf{1.75 GPU-h} (\texttt{hybrid}, 537 answer calls incl.~1 retry) to \textbf{2.20 GPU-h} (\texttt{hybrid-meta}, +25.5\%) in exchange for +13 correct answers.
+\item \textbf{Sharp efficiency inversion:} BM25 required \textasciitilde2.6 seconds of CPU indexing and 1.66 GPU-hours for all 715 QA+judge calls yet achieved the highest test accuracy (\textbf{33.21\%}). By contrast, LightMem (43.23 GPU-h, 99.3M build tokens) and HippoRAG 2 (31.33 GPU-h) consumed orders of magnitude more compute while failing to surpass BM25 or \texttt{hybrid-meta}.
+\item \textbf{Timing measurement boundary:} Across all 10,016 saved QA records, call errors and unclear judgments are 0/0 (answer truncations: 5 for BM25, 10 for E5-dense, 5 for \texttt{hybrid-meta} on test). Online retrieval latency averages 0.114s/q for BM25, 0.013s/q for cached E5-dense, and 0.192s/q for \texttt{hybrid-meta}. For offline memory families, logged \texttt{retrieval\_seconds} (\texttt{0.0000s}) reflects only in-memory lookup of pre-exported rankings and excludes upstream graph/tree search; we therefore do not claim zero online latency for offline memory methods.
+\end{itemize}
+
+\subsection{Limitations}\label{limitations}
+
+Our findings are bounded by five methodological constraints: (1) we evaluate on a single synthetic benchmark where dev and test questions share underlying domain histories, limiting statistical independence across questions; (2) all results use one local 8B backbone (Qwen3-8B), one embedding model (E5-small-v2), and a single generation seed; (3) public group/phase fields in GroupMemBench are cleaner than noisy real-world chat logs; (4) automated LLM judging exhibits sensitivity to answer verbosity and date formatting (Section 6), and our 38-failure dev audit relied on AI-assisted source review without independent human adjudication; and (5) historical experiments executed across specific archived commits prior to repository refactoring, so total GPU-hours represent a verified lower bound rather than an exhaustive telemetry trace.
+
+\section{Conclusion}\label{conclusion}
+
+GroupMem provides a unified, source-traceable testbed for auditing multi-party conversational memory under a strictly controlled local protocol. Our baseline audit confirms that structural misattribution is a primary failure mode, yet our frozen test evaluations and dev ablations reveal a nuanced reality: public-metadata-scoped fusion recovers concrete multi-hop and disambiguation evidence (+13 over content hybrid) while also displacing useful passages and falling just short of BM25 (177 vs.~178). Meanwhile, heavy offline LLM memory builders (Dense X, RAPTOR, LightMem, HippoRAG 2) incur massive construction costs and---when abstracted away from raw messages---frequently degrade accuracy. For practical multi-party memory agents under tight compute budgets, preserving raw source messages with lightweight, precision-gated structural retrieval remains a remarkably strong baseline.
+
+\section*{Author Contributions}
+
+\emph{{[}Placeholder --- To be completed by team members before final submission, per syllabus §6.{]}}
+
+\section*{AI Usage Disclosure}
+
+\emph{{[}Placeholder --- To be completed by team members before final submission, per syllabus Course AI Policy.{]}}
