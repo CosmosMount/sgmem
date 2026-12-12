@@ -1,0 +1,24 @@
+% Hybrid-meta versus Hybrid on the fixed test split. Source: docs/results.md.
+\begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\footnotesize,inner sep=0pt}]
+\path[use as bounding box] (0,0) rectangle (13.97,4.58);
+
+\foreach \tick in {-10,-5,0,5,10} {
+  \pgfmathsetmacro{\tickx}{8.45+0.44*\tick}
+  \draw[gray!30] (\tickx,0.85) -- (\tickx,4.38);
+  \node[anchor=north] at (\tickx,0.73) {$\tick$};
+}
+\foreach \category/\gain/\loss [count=\row from 0] in {
+  {Term ambiguity}/10/4, {Abstention}/4/1, {Multi-hop}/10/8,
+  {Temporal}/3/1, {Knowledge update}/3/2, {User-implicit}/5/6} {
+  \pgfmathsetmacro{\y}{4.08-0.56*\row}
+  \pgfmathsetmacro{\leftedge}{8.45-0.44*\loss}
+  \pgfmathsetmacro{\rightedge}{8.45+0.44*\gain}
+  \draw[fill=gray!30] (\leftedge,{\y-0.13}) rectangle (8.45,{\y+0.13});
+  \fill[black] (8.45,{\y-0.13}) rectangle (\rightedge,{\y+0.13});
+  \node[anchor=east] at (3.73,\y) {\category};
+  \node[anchor=east] at ({\leftedge-0.12},\y) {$-\loss$};
+  \node[anchor=west] at ({\rightedge+0.12},\y) {\gain};
+}
+\draw (8.45,0.85) -- (8.45,4.38);
+\node at (8.45,0.18) {Change in correctness (questions)};
+\end{tikzpicture}

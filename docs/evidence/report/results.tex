@@ -1,27 +1,34 @@
-\newcommand{\TestRows}{%
-Multi-hop & 137 & 27.74 & 24.82 & 26.28 & 27.74 \\
-Knowledge update & 80 & 32.50 & 20.00 & 31.25 & 32.50 \\
-Temporal & 122 & 22.95 & 12.30 & 18.03 & 19.67 \\
-User-implicit & 36 & 33.33 & 36.11 & 36.11 & 33.33 \\
-Term ambiguity & 79 & 13.92 & 20.25 & 17.72 & 25.32 \\
-Abstention & 82 & 76.83 & 63.41 & 65.85 & 69.51 \\
-\textbf{Overall} & 536 & 33.21 & 27.24 & 30.60 & 33.02 \\
+% Counts for the fixed split, see README.md for sources and paired change definitions.
+\newcommand{\CategoryRows}{%
+Multi-hop & 137 & 27.74 & 24.82 & 26.28 & 27.74 & 84 & 68 & 18 \\
+Knowledge update & 80 & 32.50 & 20.00 & 31.25 & 32.50 & 29 & 29 & 5 \\
+Temporal & 122 & 22.95 & 12.30 & 18.03 & 19.67 & 13 & 11 & 4 \\
+User-implicit & 36 & 33.33 & 36.11 & 36.11 & 33.33 & 36 & 34 & 11 \\
+Term ambiguity & 79 & 13.92 & 20.25 & 17.72 & 25.32 & 77 & 63 & 14 \\
+Abstention & 82 & 76.83 & 63.41 & 65.85 & 69.51 & 28 & 22 & 5 \\
+\textbf{Total} & 536 & 33.21 & 27.24 & 30.60 & 33.02 & 267 & 227 & 57 \\
 }
-\newcommand{\DevRows}{%
-Fields & 55 & 30.73 & 0.461 \\
-Scope & 62 & 34.64 & 0.457 \\
-Person & 64 & 35.75 & 0.461 \\
-Time & 62 & 34.64 & 0.439 \\
-Hybrid & 62 & 34.64 & 0.486 \\
-Hybrid-meta & 65 & 36.31 & 0.575 \\
-Scope+reply & 62 & 34.64 & 0.882 \\
-Focus & 63 & 35.20 & 0.882 \\
+\newcommand{\OverallTestRows}{%
+Hybrid & 164 (30.60) & 177 (33.02) & 35 / 22 & $+2.43\;[-0.33,5.18]$ & 0.111 \\
+Dense X & 156 (29.10) & 167 (31.16) & 23 / 12 & $+2.05\;[-0.11,4.21]$ & 0.0895 \\
+HippoRAG 2 (0.90) & 166 (30.97) & 167 (31.16) & 12 / 11 & $+0.19\;[-1.57,1.94]$ & 1.000 \\
 }
-\newcommand{\CostRows}{%
-Full BM25/Dense baseline & 3.5907 \\
-Bounded-reply dev & 0.4303 \\
-Ordered-reply dev & 0.4376 \\
-Metadata exploration and frozen test & 8.7841 \\
-Additional recorded pilots and smoke tests & 0.1063 \\
-\textbf{Recorded subtotal (incomplete history)} & 13.3489 \\
+\newcommand{\MemoryRows}{%
+Dense X & 52 & 55 & Sentences 54 & 156 / 167 \\
+RAPTOR & 48 & 54 & Leaf-only 56 & n/a \\
+LightMem & 35 & 43 & Pre-sleep 46 & n/a \\
+HippoRAG 2 (0.80) & 49 & 58 & Passage dense 58 & n/a \\
+HippoRAG 2 (0.90) & 57 & 59 & Same extraction and vectors & 166 / 167 \\
+}
+
+\newcommand{\MatchedTestCostRows}{%
+Hybrid test & 1.753 & 164/536, includes interruption and resume \\
+Hybrid-meta test & 2.198 & 177/536, including QA and judgment \\
+}
+
+\newcommand{\ComputeLedgerRows}{%
+Core study before the memory extension & 13.35 \\
+Extension stages with exit code 0 & 62.91 \\
+Extension stages with nonzero exit codes & 26.44 \\ \midrule
+Recorded lower bound & 102.70 \\
 }
