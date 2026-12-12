@@ -32,3 +32,56 @@ Extension stages with exit code 0 & 62.91 \\
 Extension stages with nonzero exit codes & 26.44 \\ \midrule
 Recorded lower bound & 102.70 \\
 }
+
+\newcommand{\RetrievalPairs}{%
+BM25 & Bounded reply & 56 / 56 & 0 & 0 & 0 \\
+Bounded reply & Ordered reply & 56 / 57 & 1 & 0 & +1 \\
+BM25 & Fields & 56 / 55 & 20 & 21 & $-1$ \\
+BM25 & Scope & 56 / 62 & 14 & 8 & +6 \\
+Scope & Person & 62 / 64 & 2 & 0 & +2 \\
+Person & Time & 64 / 62 & 0 & 2 & $-2$ \\
+Scope & Scope + reply & 62 / 62 & 0 & 0 & 0 \\
+Scope & Focus & 62 / 63 & 1 & 0 & +1 \\
+BM25 & Hybrid & 56 / 62 & 23 & 17 & +6 \\
+Dense & Hybrid & 58 / 62 & 25 & 21 & +4 \\
+Hybrid & Hybrid-meta & 62 / 65 & 14 & 11 & +3 \\
+}
+
+\newcommand{\MemoryPairs}{%
+Dense X & Sentences $\rightarrow$ propositions & 54 / 52 & 19 & 21 \\
+RAPTOR & Leaves $\rightarrow$ tree & 56 / 48 & 11 & 19 \\
+LightMem & Before $\rightarrow$ after sleep & 46 / 35 & 12 & 23 \\
+HippoRAG 2 & Passage Dense $\rightarrow$ graph (0.80) & 58 / 49 & 14 & 23 \\
+HippoRAG 2 & Graph (0.80) $\rightarrow$ graph (0.90) & 49 / 57 & 20 & 12 \\ \midrule
+Dense X & Base $\rightarrow$ metadata & 52 / 55 & 12 & 9 \\
+RAPTOR & Base $\rightarrow$ metadata & 48 / 54 & 7 & 1 \\
+LightMem & Base $\rightarrow$ metadata & 35 / 43 & 11 & 3 \\
+HippoRAG 2 (0.90) & Base $\rightarrow$ metadata & 57 / 59 & 11 & 9 \\ \midrule
+Dense X & Propositions $\rightarrow$ originals & 36 / 54 & 35 & 17 \\
+RAPTOR & Tree units $\rightarrow$ originals & 43 / 44 & 25 & 24 \\
+LightMem & Facts $\rightarrow$ originals & 27 / 43 & 27 & 11 \\
+}
+
+\newcommand{\TestCounts}{%
+BM25 & 38 & 26 & 28 & 12 & 11 & 63 & 178 \\
+Dense & 34 & 16 & 15 & 13 & 16 & 52 & 146 \\
+Hybrid & 36 & 25 & 22 & 13 & 14 & 54 & 164 \\
+Hybrid-meta & 38 & 26 & 24 & 12 & 20 & 57 & 177 \\ \midrule
+Dense X & 31 & 11 & 39 & 10 & 14 & 51 & 156 \\
+Dense X + metadata & 34 & 11 & 38 & 11 & 16 & 57 & 167 \\
+Graph & 39 & 22 & 18 & 15 & 19 & 53 & 166 \\
+Graph + metadata & 38 & 23 & 19 & 14 & 19 & 54 & 167 \\
+}
+
+\newcommand{\SourceCounts}{%
+Hybrid & 4 & 4 & 1 & 9 \\
+Hybrid-meta & 7 & 4 & 0 & 7 \\
+Dense X & 2 & 3 & 0 & 13 \\
+Dense X + metadata & 2 & 3 & 0 & 13 \\
+RAPTOR & 3 & 2 & 0 & 13 \\
+RAPTOR + metadata & 3 & 3 & 0 & 12 \\
+LightMem & 1 & 3 & 1 & 13 \\
+LightMem + metadata & 3 & 3 & 2 & 10 \\
+HippoRAG 2 (0.90) & 4 & 3 & 2 & 9 \\
+HippoRAG 2 (0.90) + metadata & 5 & 4 & 1 & 8 \\
+}

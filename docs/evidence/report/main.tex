@@ -12,13 +12,13 @@
 \setlength{\intextsep}{8pt plus 2pt minus 2pt}
 \input{results.tex}
 
-\title{When Speaker and Group Metadata Helps Multi-Party Memory Retrieval}
+\title{Evidence Selection for Multi-Party Memory}
 \author{SGMem course project\\AIAA 4051, Topic 12}
 
 \begin{document}
 \maketitle
 \begin{abstract}
-A message can match a question's vocabulary yet describe the wrong person's decision. We test whether a third retrieval list, restricted by public speaker or scope cues, helps a lexical--dense hybrid select ten messages for question answering. On 536 GroupMemBench test questions, the extra list corrects 35 errors and introduces 22, raising accuracy from 30.60\% to 33.02\% (paired difference $+2.43$ percentage points, approximate 95\% CI $[-0.33,5.18]$). BM25 alone scores 33.21\%, yet the two methods disagree on correctness for 113 questions. On development data, only seven of 104 questions with an active metadata branch receive a top-ten message outside the original candidate pool. The results motivate a cheaper experiment that reranks existing candidates while preserving original messages for the reader.
+Which messages should a memory system retrieve, and what should the reader see? We compare lexical, dense, reply-based and metadata-aware retrieval with four memory indexes on GroupMemBench. Across 536 test questions, adding a speaker or scope list to lexical--dense fusion corrects 35 errors and introduces 22 (30.60\% to 33.02\%, paired $p=0.111$). BM25 scores 33.21\%. The two strongest methods disagree on 113 verdicts. On development, sentence splitting, leaf retrieval and pre-consolidation facts each outperform their more elaborate counterparts. At a fixed evidence budget, reading original messages instead of propositions or consolidated facts adds 18 and 16 correct answers respectively. These findings favor preserving sources and testing each indexing step against a simple control.
 \end{abstract}
 
 \section{Which conversation contains the answer?}
@@ -179,28 +179,14 @@ The ordered top ten changes on 267 questions (Table~\ref{tab:test}). In 40 of th
 \label{fig:test}
 \end{figure}
 
-\paragraph{When does changing the context help?}
-Term ambiguity and user-implicit questions both trigger frequent changes in context (77/79 and 36/36). The outcomes diverge. For ambiguous terms, ten gains outweigh four losses. For user-implicit questions, 34 answers change but six losses offset five gains. A named project can narrow the meaning of a term, whereas identifying the asker may still leave several plausible events. Testing this explanation requires checking the intended actor and event in each source. The subgroup counts alone cannot establish it.
-
-\paragraph{Domain differences.}
-Manufacturing gains eight answers from 48 changed contexts, while Technology loses one from 98. Finance gains seven and Healthcare loses one. These exploratory counts mix differences in question type and history. They provide no basis for a domain-specific routing rule.
-
-\paragraph{What the one-answer gap hides.}
-BM25 and Hybrid-meta each solve questions the other misses (57 and 56, respectively). Even their identical multi-hop totals hide 15 wins apiece. Hybrid-meta leads 120 to 115 on the 454 non-abstention questions, but BM25 leads 63 to 57 on abstention. Among the 307 questions both BM25 and Dense miss, Hybrid solves 23 and Hybrid-meta solves 34, with 17 gains and six losses. Thus some gains occur where neither standalone retriever produced a correct answer. This retrospective subset depends on judgments unavailable at inference.
-
-\paragraph{Does the extra list find new evidence?}
-On development, the branch activates on 104 of 179 questions. Scope cues alone give 12 gains and 11 losses across 94 questions. Person cues alone give two gains in five questions, and the five with both cues have no verdict changes. The person-only sample is too small to estimate a reliable advantage. The other 75 questions retain identical rankings.
-
-Only seven of the 104 active cases put a message outside Hybrid's two depth-50 lists into the final ten. These seven yield one gain and no losses. The other 97 account for 13 gains and 11 losses. The main observable change is which existing candidates reach the reader. A fixed-pool reranker is therefore a useful control for the next experiment.
-
-\paragraph{Does recovering a source repair the answer?}
-Among 18 selected development questions, eight retain a reviewed target in the top ten, seven miss it in both runs and three newly include it. All three recovered targets were already in Hybrid's pool. Two answers become correct, including Healthcare \texttt{multi\_hop\_48}, where \texttt{Msg\_24002} reaches rank four. Technology \texttt{temporal\_2} remains wrong. This diagnostic measures at least one target hit per question and cannot estimate full-test evidence recall.
+\paragraph{Where do the gains come from?}
+Hybrid-meta changes 77 of 79 term-ambiguity contexts and all 36 user-implicit contexts. The first group gains six answers on balance, the second loses one. Compared with BM25, Hybrid-meta leads 120 to 115 on non-abstention questions but trails 57 to 63 on abstention. Appendix~\ref{app:retrieval} follows the changes from candidate generation to the final verdict.
 
 \paragraph{Limits of attribution.}
 On test, Technology \texttt{multi\_hop\_24} becomes correct when \texttt{Msg\_27529} enters at rank five with the schema exception process. In the same domain, \texttt{term\_ambiguity\_30} changes to abstention when \texttt{Msg\_1010} leaves with the required count of QA edge cases. Yet Healthcare \texttt{temporal\_23} regresses with the deadline still ranked first. In Finance \texttt{term\_ambiguity\_14}, both answers give July 29 and the judge accepts only one. We retain the recorded judgments despite possible style sensitivity~\cite{llmjudge}. These cases illustrate distinct failure modes. The archived flags alone cannot assign causes to all 57 changes.
 
 \section{Alternative memory representations}
-MemGPT~\cite{memgpt} manages information across memory tiers, while Mem0~\cite{mem0} extracts and consolidates information from ongoing conversations. The alternatives we evaluate address a related design choice, namely how to index the same fixed history. Each changes the units that can be matched during retrieval. Dense X~\cite{densex} extracts propositions and ranks each parent by its best proposition score. RAPTOR~\cite{raptor} encodes a hierarchy of clustered summaries and propagates matching ancestor scores to source messages. LightMem~\cite{lightmem} compresses turns and extracts facts within each group, then uses a sleep stage to revise its stored facts. HippoRAG 2~\cite{hipporag2} organizes entities, relations, and passages in a graph and uses personalized PageRank to return passages. The local adapters retain message IDs so every method in the main comparison can return ten original messages. For Dense X, RAPTOR, LightMem, and HippoRAG 2 the metadata variant reranks existing message candidates. Hybrid-meta can introduce new candidates.
+MemGPT~\cite{memgpt} manages memory tiers and Mem0~\cite{mem0} consolidates facts. We ask which transformations of a fixed history help select ten original messages. Dense X~\cite{densex} ranks parents by their best proposition, RAPTOR~\cite{raptor} propagates summary scores to descendants, LightMem~\cite{lightmem} revises group facts during sleep, and HippoRAG 2~\cite{hipporag2} ranks passages by personalized PageRank. Metadata reranks up to 50 existing source candidates in each pipeline.
 
 \begin{table}[!htbp]
 \caption{Memory pipeline results and mechanism controls. Each development column uses 179 questions. Completed test pairs each use the same 536 questions and are shown as base / metadata.}
@@ -216,17 +202,11 @@ Method & Dev base & Dev meta & Dev mechanism control & Test base / meta \\ \midr
 \end{tabular}
 \end{table}
 
-\paragraph{Proposition granularity and graph connectivity.}
-Sentence splitting answers 54 development questions correctly versus 52 for Dense X, with no extraction calls. On test, metadata reranking gives Dense X 11 additional correct answers on balance (Table~\ref{tab:test-overall}). Raising the HippoRAG 2 synonym cutoff from 0.80 to 0.90 while reusing extraction and vectors raises base development accuracy from 49/179 to 57/179. Passage-only Dense reaches 58/179. The stricter graph was selected by development pair performance (57 and 59). On test, 11 losses offset all but one of the 12 gains from graph reranking. One of those gains is Manufacturing \texttt{multi\_hop\_37}, where \texttt{Msg\_22948} appears second and the answer names supplier sample sign-off. The Dense X and HippoRAG 2 pairs were frozen in separate rounds on 25 and 28 November 2026 using the same fixed test split.
+\paragraph{What survives a simpler control?}
+On development, propositions trail sentences by two answers, the summary tree trails leaves by eight, and sleep costs eleven relative to the same facts before consolidation. Metadata recovers six answers on balance for RAPTOR and eight for LightMem, leaving both below their simpler controls. Neither went to full test. Raising the graph synonym threshold to 0.90 brings the base model within one answer of passage-only Dense.
 
-\paragraph{Summary and consolidation.}
-RAPTOR's leaf-only control answers eight more development questions than the full tree (56 vs.\ 48). A summary can match a project theme while promoting several descendants and crowding out the specific source. LightMem's sleep stage changes 46 correct to 35, including a multi-hop drop from 12/45 to 3/45. In Technology \texttt{multi\_hop\_30}, \texttt{Msg\_21540} goes from rank 10 to outside the first 50. The answer drops the offline retry deadline and rejection of expired replays. Both variants remain development-only.
-
-\paragraph{What the answer model reads.}
-A separate 3,500-token evidence budget holds each pipeline's retrieval ordering fixed and compares giving QA its native memory units with giving QA the linked originals. On the same 179 development questions, Dense X scores 36 with propositions and 54 with originals, RAPTOR scores 43 and 44, and LightMem scores 27 and 43. Retaining the originals is the stronger default for Dense X and LightMem in this comparison. A valid source ID makes a stored unit traceable, while concrete deadlines, qualifiers, and constraints determine whether the unit can support the answer.
-
-\paragraph{Reproducibility.}
-The Hybrid pair ran at \texttt{3cbf1db} and Dense X at \texttt{af207e0}. \texttt{8c6e8fe} identifies the public code audited against the HippoRAG 2 results. Qwen3-8B and E5-small-v2 use revisions \texttt{b968826} and \texttt{ffb93f3}. The repository includes the fixed split, runnable methods, per-stage receipts and archive pointers in \nolinkurl{docs/evidence/}, plus saved trajectories in \nolinkurl{docs/evidence/report/case-demo.html}. The records link rankings, source IDs, answers, and judgments.
+\paragraph{Two routes to 167 correct answers.}
+Dense X and HippoRAG 2 with metadata tie on test. Dense X answers 38 temporal questions correctly versus 19 for the graph, but trails 11 to 23 on knowledge updates. Appendix~\ref{app:cross} reports all eight methods by category. Appendix~\ref{app:memory} separates indexing, reranking and reader input to explain why the aggregate results alone cannot guide a choice between them.
 
 \clearpage
 \section{Computational efficiency and design decision}
@@ -272,7 +252,7 @@ Across 536 questions, adding metadata changes 57 verdicts for Hybrid, 35 for Den
 The project used at least 102.70 GPU-hours, more than twice the 50 GPU-hour course limit (Table~\ref{tab:ledger}). The memory extension alone used 89.35 GPU-hours. Even excluding its 26.44 GPU-hours from stages with nonzero exits leaves 76.26 GPU-hours across the project. LightMem and HippoRAG 2 have the largest attributed costs and trail simpler controls on their completed splits. The optional scope branch avoids extracting propositions, summaries, facts, or triples. In a budgeted follow-up, inexpensive development controls would come before four-domain index construction.
 
 \section{Conclusion}
-BM25 is a reasonable default at ten messages per question. Its one-answer lead over Hybrid-meta conceals 113 disagreements, so aggregate accuracy gives little guidance about which individual questions will fail. On development, most verdict changes occur without introducing an unseen candidate. A follow-up should compare fixed-pool reranking with full expansion under equal candidate budgets, annotate decisive sources independently, and freeze any routing rule on development data before evaluating on fresh questions.
+BM25 offers the strongest observed test count at low setup cost. Reply ordering repairs one reviewed failure, while scope and person cues yield larger but uneven changes. The memory controls favor retaining original messages for QA, especially for temporal details. A next experiment should compare reranking and expansion under equal candidate budgets and measure source coverage independently of answer quality.
 
 \clearpage
 \begingroup
@@ -281,4 +261,107 @@ BM25 is a reasonable default at ten messages per question. Its one-answer lead o
 \bibliographystyle{unsrtnat}
 \bibliography{references}
 \endgroup
+\clearpage
+\appendix
+\section{From candidate generation to answer quality}\label{app:retrieval}
+\paragraph{Lexical versus dense retrieval.}
+BM25 leads Dense by 32 test answers. Temporal questions contribute 13, abstention 11 and knowledge updates ten. Dense leads by five on term ambiguity and one on user-implicit questions, while BM25 leads by four on multi-hop. The development ranking runs the other way (56 versus 58). A single overall score on the smaller split would have favored Dense. The category breakdown also explains why semantic similarity remains worth testing alongside lexical overlap.
+
+\begin{table}[!htbp]
+\caption{Paired changes on 179 development questions. Each row switches from the left method to the right. A gain means only the right method is correct.}
+\centering\footnotesize
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Control & Alternative & Correct before / after & Gains & Losses & Net \\ \midrule
+\RetrievalPairs
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Why reply reachability overstates the benefit.}
+On 15 reviewed BM25 failures with targets, bounded expansion makes six targets available. Five reach the final ten, up from four under BM25. Across development, the method changes 14 contexts without changing a verdict. For questions with an ordering cue and at least two eligible replies, E5 scores each reply with its parent. This changes three prompts relative to bounded expansion and puts all six targets in the top ten on the reviewed subset. In Manufacturing \texttt{multi\_hop\_24}, \texttt{Msg\_29329} reaches rank nine and supplies the controls-trends suggestion. This single repair accounts for the entire QA improvement.
+
+\paragraph{Which metadata decisions matter?}
+Appending field names to indexed text changes 41 verdicts for a net loss of one. Restricting a separate list to a named scope changes 22 for a net gain of six. Person adds two successes, both reversed by Time. A question can mention an old decision while asking about a current task, so a preference for recent messages needs a separate check against the requested event. Scope + reply changes no verdicts. Focus triggers once, making its single gain difficult to generalize.
+
+\paragraph{Does combining complementary rankings suffice?}
+Hybrid beats BM25 by six on development but loses 58 test answers while gaining 44. Nine of the 14 net losses are on abstention. Fusion can demote the one source a branch ranked highly. That hypothesis needs source annotations because a wrong answer can also reflect the reader's decision to speculate.
+
+\paragraph{Does the extra list find new evidence?}
+On development, the branch activates on 104 of 179 questions. Scope cues alone give 12 gains and 11 losses across 94 questions. Person cues alone give two gains in five questions, and the five with both cues have no verdict changes. The person-only sample is too small to estimate a reliable advantage. The other 75 questions retain identical rankings.
+
+Only seven of the 104 active cases put a message outside Hybrid's two depth-50 lists into the final ten. These seven yield one gain and no losses. The other 97 account for 13 gains and 11 losses. The main observable change is which existing candidates reach the reader. A fixed-pool reranker is therefore a useful control for the next experiment.
+
+\paragraph{Does recovering a source repair the answer?}
+Among 18 selected development questions, eight retain a reviewed target in the top ten, seven miss it in both runs and three newly include it. All three recovered targets were already in Hybrid's pool. Two answers become correct, including Healthcare \texttt{multi\_hop\_48}, where \texttt{Msg\_24002} reaches rank four. Technology \texttt{temporal\_2} remains wrong. This diagnostic measures at least one target hit per question and cannot estimate full-test evidence recall.
+
+
+\clearpage
+\section{What changes inside each memory pipeline?}\label{app:memory}
+\begin{table}[!htbp]
+\caption{Development comparisons on 179 questions. The first block changes the index, the second adds metadata, and the third changes what QA reads at a 3,500-token evidence budget. Gains favor the right side.}
+\centering\footnotesize
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Pipeline & Control $\rightarrow$ alternative & Correct before / after & Gains & Losses \\ \midrule
+\MemoryPairs
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Dense X and proposition granularity.}
+Compared with sentences, propositions answer three more multi-hop and three more term-ambiguity questions correctly but four fewer knowledge updates. Ranking by the strongest proposition can isolate a relevant clause. Whether QA should read that clause alone is a separate question. Under the same ordering and token budget, original messages raise temporal accuracy from 3/40 to 14/40 but lower abstention from 16/27 to 11/27. On the frozen test, six of the eleven net gains from metadata come from abstention. The sentence control remains development-only, so the test cannot establish the value of extraction.
+
+\paragraph{RAPTOR and the cost of summary matches.}
+Adding ancestor scores to leaves gains 11 and loses 19. Several descendants can inherit the same broad match, potentially competing for ten places. On the 18 reviewed questions, leaf and full-tree retrieval each hit five targets. In the reading comparison, native units and originals differ by just one correct answer but disagree on 49 verdicts. Native units lead 9 to 4 on user-implicit questions, while originals lead 14 to 7 on abstention. The near tie therefore gives little evidence that the two inputs are interchangeable.
+
+\paragraph{What survives LightMem consolidation?}
+Sleep reduces multi-hop successes from 12/45 to 3/45, accounting for nine of eleven net losses. In Technology \texttt{multi\_hop\_30}, \texttt{Msg\_21540} falls from tenth to outside the first 50. The answer loses both the offline retry deadline and the rejection of expired replays. A reranker limited to that pool cannot restore this source. With fixed retrieval ordering, native facts and originals occupy similar median budgets (3,430 and 3,426 tokens). The reader sees more fact units (median 38 versus 21 originals), yet answers 16 fewer questions correctly. Counting units alone misses the loss of detail.
+
+\paragraph{Graph connectivity in HippoRAG 2.}
+With extraction and vectors fixed, raising the synonym cutoff from 0.80 to 0.90 adds eight correct answers for the base graph but only one after metadata (17 gains and 16 losses). Against passage-only Dense, the stricter metadata graph gains 23 and loses 22. On test, reranking preserves the exact order on 363 questions, changes only order on one and changes membership on 172. All 12 gains and 11 losses occur in the last group. Manufacturing \texttt{multi\_hop\_37} recovers supplier sample sign-off at rank two. Technology \texttt{multi\_hop\_24} loses credit despite promoting the core evidence from second to first because the judge penalizes extra detail.
+
+\clearpage
+\section{Comparing methods on the same questions}\label{app:cross}
+\begin{table}[!htbp]
+\caption{Correct answers on the fixed test split. Each column has the same denominator across methods. Graph denotes HippoRAG 2 at 0.90. The last four rows come from two later freezes.}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Method & Multi-hop & Update & Temporal & Implicit & Ambiguity & Abstain & All \\ \midrule
+Questions & 137 & 80 & 122 & 36 & 79 & 82 & 536 \\ \midrule
+\TestCounts
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The same total can reflect different strengths.}
+Dense X already leads the graph by 21 temporal answers before reranking. Metadata reduces that lead to 19. Six of the eleven additional correct answers for Dense X come from abstention. The temporal advantage therefore predates the metadata intervention.
+
+\paragraph{How much do the systems overlap?}
+BM25 and Hybrid-meta share 121 successes and 302 failures. BM25 alone succeeds on 57 questions and Hybrid-meta alone on 56. Even the identical multi-hop totals hide 15 wins apiece. Among 307 questions missed by both BM25 and Dense, Hybrid solves 23 and Hybrid-meta solves 34 (17 gains and six losses). Compared with Hybrid-meta, Dense X with metadata gains 67 and loses 77. These outcomes are unavailable at inference.
+
+\paragraph{Does activity predict improvement?}
+Hybrid-meta changes 48 contexts in Manufacturing and 98 in Technology, with net changes of $+8$ and $-1$ respectively. Finance gains seven and Healthcare loses one. Domain and question type vary together, and these four histories cannot establish a routing policy.
+
+\begin{table}[!htbp]
+\caption{Source audit on 18 selected development questions. A hit means a reviewed source occurs in the top ten. Each row partitions all 18 questions by source presence and verdict.}
+\centering\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Source present} & \multicolumn{2}{c}{Source absent} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Method & Correct & Incorrect & Correct & Incorrect \\ \midrule
+\SourceCounts
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What can a source hit establish?}
+Graph reranking raises source hits from seven to nine while correct answers remain at six. LightMem gains three correct answers with two additional hits. One reviewed source per question cannot cover every valid path to the answer. The audit also selects prior failures, so its hit rates should not be extrapolated to the 536 test questions.
+
+\paragraph{Reproducibility.}
+Hybrid ran at \texttt{3cbf1db} and Dense X at \texttt{af207e0}. The graph audit used \texttt{8c6e8fe}. Dense X and graph pairs were frozen on 25 and 28 November 2026. Qwen3-8B and E5-small-v2 revisions were \texttt{b968826} and \texttt{ffb93f3}. See \nolinkurl{docs/evidence/} for splits, run records and case traces.
+
 \end{document}
