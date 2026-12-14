@@ -13,7 +13,9 @@
 \input{results.tex}
 
 \title{Evidence Selection for Multi-Party Memory}
-\author{SGMem course project\\AIAA 4051, Topic 12}
+\author{Yushan Zhang\\{50027084}\\{\texttt{yzhang367@connect.hkust-gz.edu.cn}}
+\And Zhengang Xia\\{50025775}\\{\texttt{zxia147@connect.hkust-gz.edu.cn}}
+\And Tingzhi Wang\\{50026925}\\{\texttt{twang726@connect.hkust-gz.edu.cn}}}
 
 \begin{document}
 \maketitle
@@ -21,14 +23,14 @@
 Which messages should a memory system retrieve, and what should the reader see? We compare lexical, dense, reply-based and metadata-aware retrieval with four memory indexes on GroupMemBench. Across 536 test questions, adding a speaker or scope list to lexical--dense fusion corrects 35 errors and introduces 22 (30.60\% to 33.02\%, paired $p=0.111$). BM25 scores 33.21\%. The two strongest methods disagree on 113 verdicts. On development, sentence splitting, leaf retrieval and pre-consolidation facts each outperform their more elaborate counterparts. At a fixed evidence budget, reading original messages instead of propositions or consolidated facts adds 18 and 16 correct answers respectively. These findings favor preserving sources and testing each indexing step against a simple control.
 \end{abstract}
 
-\section{Which conversation contains the answer?}
-A group-memory system has to recover both a claim and the context that gives it meaning. In the Healthcare development question \texttt{multi\_hop\_48}, the requested answer concerns a Health IT Specialist's action on a demand-forecasting field map. Baseline answers use a Nurse Leader's perspective or another project's EHR mapping. The vocabulary overlaps, but the actor and project determine which action answers the question.
+\section{Introduction and related work}
+Retrieving evidence from long multi-party conversation histories requires recovering both information and its conversational context. Similar statements may appear in different groups, come from different speakers, or refer to decisions that have since changed. A message can therefore be relevant in wording while providing the wrong evidence for a question. This motivates our central question: can public conversational metadata improve evidence selection and downstream question answering under a fixed local evaluation setup?
 
-\paragraph{Benchmarks.}
-LoCoMo~\cite{locomo} evaluates very long dialogues through question answering, event summarization, and multimodal dialogue generation. LongMemEval~\cite{longmemeval} decomposes user--assistant memory into abilities such as reasoning across sessions, tracking updates, and abstaining. GroupMemBench~\cite{groupmembench} and EverMemBench~\cite{evermembench} extend memory evaluation to conversations with several participants and groups. We use GroupMemBench because its questions bind the asker to shared histories and its released content baselines provide a common comparison for attribution and scope errors.
+Existing benchmarks examine different aspects of conversational memory. LoCoMo~\cite{locomo} evaluates long conversations through question answering, event summarization, and multimodal dialogue generation. LongMemEval~\cite{longmemeval} tests abilities including cross-session reasoning, knowledge updates, and abstention. GroupMemBench~\cite{groupmembench} and EverMemBench~\cite{evermembench} extend evaluation to multiple participants and groups. We use GroupMemBench because it associates questions with specific askers and provides content-based retrieval baselines for examining attribution and scope errors.
 
-\paragraph{Speaker- and evidence-aware memory.}
-SpeakerMem-R1~\cite{speakermem} stores speaker-labeled original messages alongside person- and group-level state. EGMEMORY~\cite{egmemory} keeps message-level evidence and superseded states when it revises active state. Our intervention acts on the retrieval side of that design space. It keeps original messages and adds a public-metadata candidate list, so the experiment can measure changes in the evidence shown to QA under a fixed context size. We trace baseline failures, measure those changes in evidence and accuracy, and compare the cost and quality of alternative memory representations.
+Recent memory systems also emphasize speaker identity and source evidence. SpeakerMem-R1~\cite{speakermem} stores speaker-labeled original messages alongside person- and group-level state. EGMEMORY~\cite{egmemory} keeps message-level evidence and superseded states when it revises active state. These approaches motivate us to examine how conversational metadata affects evidence selection and how memory representations affect the information available to the answer model.
+
+Our contribution is an empirical study that combines source-grounded failure analysis with controlled experiments to examine how conversational metadata and memory representations affect evidence selection and downstream question answering. We first reproduce BM25 and dense retrieval baselines and analyze their failures. We then introduce a metadata-constrained BM25 candidate list into lexical--dense rank fusion, keeping the answer model, judge, prompts, and ten-message limit fixed. We also compare four memory pipelines with simpler indexing controls and evaluate original messages against native memory units under a shared token-budget limit. Across these experiments, we trace changes in retrieved evidence, model answers, and judgments to identify both improvements and regressions, while reporting the associated computational costs.
 
 \section{Dataset and experimental design}
 \paragraph{Corpus and split.}
@@ -154,6 +156,13 @@ Method & Base & With metadata & Gains / losses & Change [95\% CI], pp & $p$ \\ \
 
 For each question, let $D$ be correctness with metadata minus correctness without it. We report $100\bar D$ in percentage points (pp), approximate 95\% intervals $100(\bar D\pm1.96s_D/\sqrt{536})$ using the sample standard deviation, and exact two-sided McNemar tests~\cite{mcnemar}. These unadjusted comparisons treat questions as independent. Shared histories may induce dependence, and the intervals omit variation across seeds.
 
+\begin{figure}[!t]
+\centering
+\input{figures/test-results.tex}
+\caption{Hybrid-meta gains 35 correct answers and loses 22 relative to Hybrid on the same 536 questions. Leftward bars count answers that become incorrect. Rightward bars count answers that become correct.}
+\label{fig:test}
+\end{figure}
+
 \begin{table}[!htbp]
 \caption{Accuracy (\%) and counts of questions where Hybrid-meta changes the ordered context, answer text or binary verdict relative to Hybrid. Figure~\ref{fig:test} separates gains and losses.}
 \label{tab:test}
@@ -170,14 +179,6 @@ Category & Test $n$ & BM25 & Dense & Hybrid & Hybrid-meta & Context & Answer & V
 
 \paragraph{From retrieval to judgment.}
 The ordered top ten changes on 267 questions (Table~\ref{tab:test}). In 40 of these, the answer text stays identical. Another 170 answers change wording or content but retain the same verdict. Only 57 of 267 context changes (21.3\%) cross the correctness boundary. All 269 unchanged contexts yield identical answers and judgments.
-
-\newpage
-\begin{figure}[!htbp]
-\centering
-\input{figures/test-results.tex}
-\caption{Hybrid-meta gains 35 correct answers and loses 22 relative to Hybrid on the same 536 questions. Leftward bars count answers that become incorrect. Rightward bars count answers that become correct.}
-\label{fig:test}
-\end{figure}
 
 \paragraph{Where do the gains come from?}
 Hybrid-meta changes 77 of 79 term-ambiguity contexts and all 36 user-implicit contexts. The first group gains six answers on balance, the second loses one. Compared with BM25, Hybrid-meta leads 120 to 115 on non-abstention questions but trails 57 to 63 on abstention. Appendix~\ref{app:retrieval} follows the changes from candidate generation to the final verdict.
@@ -208,7 +209,6 @@ On development, propositions trail sentences by two answers, the summary tree tr
 \paragraph{Two routes to 167 correct answers.}
 Dense X and HippoRAG 2 with metadata tie on test. Dense X answers 38 temporal questions correctly versus 19 for the graph, but trails 11 to 23 on knowledge updates. Appendix~\ref{app:cross} reports all eight methods by category. Appendix~\ref{app:memory} separates indexing, reranking and reader input to explain why the aggregate results alone cannot guide a choice between them.
 
-\clearpage
 \section{Computational efficiency and design decision}
 \paragraph{Measurement.}
 GPU-hours sum GPU-occupied wall time, including loading, failures, and resumptions. On RTX A6000, BM25 averages 0.114, 5.227, and 2.988 seconds for retrieval, answering, and judging. Dense averages 0.013, 6.187, and 3.329 seconds. Answering and judging account for 98.6\% and 99.9\% of the respective totals. Dense saves 0.101 seconds per lookup, but longer answer and judge calls bring the total to 9.529 seconds per question versus 8.329 for BM25. The 715-question runs use 1.658 GPU-hours for BM25 and 1.933 for Dense, which builds one index per worker.
@@ -253,6 +253,20 @@ The project used at least 102.70 GPU-hours, more than twice the 50 GPU-hour cour
 
 \section{Conclusion}
 BM25 offers the strongest observed test count at low setup cost. Reply ordering repairs one reviewed failure, while scope and person cues yield larger but uneven changes. The memory controls favor retaining original messages for QA, especially for temporal details. A next experiment should compare reranking and expansion under equal candidate budgets and measure source coverage independently of answer quality.
+
+\section*{Contribution}
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Name & Contributions \\ \midrule
+Yushan Zhang & Experiments with RAPTOR, LightMem, and HippoRAG 2, including metadata reranking and native-memory comparisons; related report and poster content. \\
+Zhengang Xia & BM25 and dense baseline reproduction, local model deployment, and parallel evaluation; overall poster design and report writing and integration. \\
+Tingzhi Wang & Failure analysis and experiments with Reply expansion, Hybrid, Hybrid + metadata, and Dense X; paired result analysis and corresponding poster content. \\
+\bottomrule
+\end{tabularx}
+\endgroup
 
 \clearpage
 \begingroup
