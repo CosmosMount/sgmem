@@ -1,6 +1,6 @@
 """Regenerate the vector graphics with PyMuPDF. All sizes are in PDF points.
 
-The plotted values are the published data, in display order. For the archived
+The plotted values are the evaluation counts and estimated A800 allocations. For the archived
 per-question evidence and workload counts see docs/evidence/report/README.md.
 """
 
@@ -359,55 +359,66 @@ def memory_routes():
     p.save("memory-routes")
 
 
-def quality_workload():
-    """Compare reader and judge outputs on the two fixed question splits."""
-    p = Panel(115)
+def development_cost():
+    """Plot the ten development runs using the same A800 estimates as Table 4."""
+    with (HERE.parent / "a800-estimates.csv").open(encoding="utf-8") as file:
+        hours = {
+            row["task"]: float(row["estimated_a800_gpu_hours"])
+            for row in csv.DictReader(file)
+            if row["family"] == "retrieval-dev"
+        }
     with (HERE.parent / "evaluation-workload.csv").open(encoding="utf-8") as file:
-        runs = {(row["split"], row["method"]): row for row in csv.DictReader(file)}
+        correct = {
+            row["method"]: int(row["correct"]) for row in csv.DictReader(file) if row["split"] == "dev"
+        }
+    p = Panel(115)
+    left, right, top, bottom = 23, 387, 14, 91
 
-    methods = [
-        ("bm25", "BM25", INK),
-        ("dense", "Dense", SLATE),
-        ("hybrid", "Hybrid", ORANGE),
-        ("hybrid-meta", "Hybrid-meta", BLUE),
+    def x(v):
+        return left + (v - 0.20) / 0.30 * (right - left)
+
+    def y(n):
+        return bottom - (n - 54) / 12 * (bottom - top)
+
+    for n in (54, 57, 60, 63, 66):
+        p.line(left, y(n), right, y(n), SOFT)
+        p.right(left - 4, y(n), n, 6.8, BODY, False)
+    for t in range(20, 51, 5):
+        xx = x(t / 100)
+        p.line(xx, top, xx, bottom, SOFT)
+        p.mid(xx, 98, f"{t/100:.2f}", 6.75, BODY, False)
+    p.line(left, top, left, bottom, BODY)
+    p.line(left, bottom, right, bottom, BODY)
+    # Offsets are in points. The three variants near 0.24 GPU-h share the same score.
+    labels = [
+        ("bm25-reply", "Reply", -5, 1),
+        ("bm25-reply-order", "Ordered reply", 6, -4),
+        ("bm25-time", "Time", -5, 4),
+        ("bm25-scope", "Scope", 0, 8.5),
+        ("bm25-person", "Person", 5, -4),
+        ("bm25-fields", "Fields", 5, 2),
+        ("hybrid", "Hybrid", 6, 0),
+        ("hybrid-meta", "Hybrid-meta", 7, 0),
+        ("bm25-scope-reply", "Scope + reply", -6, 4),
+        ("bm25-focus", "Focus", -6, -4),
     ]
-    p.line(198, 2, 198, 99, RULE)
-    for i, split in enumerate(("dev", "test")):
-        offset = 201 * i
-        left, right, top, bottom = offset + 23, offset + 188, 18, 87
-        p.heading(offset + 2, 6, "(b)" if i else "(a)", "Test (536)" if i else "Development (179)")
-        p.right(right, 6, "Accuracy (%)", 7.2, BODY)
-
-        def x(value):
-            return left + (value - 250) * (right - left) / 40
-
-        def y(value):
-            return bottom - (value - 26) * (bottom - top) / 12
-
-        for a in (26, 30, 34, 38):
-            p.line(left, y(a), right, y(a), SOFT)
-            p.right(left - 4, y(a), a, 6.8, BODY, False)
-        for t in range(250, 291, 10):
-            p.line(x(t), top, x(t), bottom, SOFT)
-            p.mid(x(t), 94, t, 6.8, BODY, False)
-        p.line(left, top, left, bottom, BODY)
-        p.line(left, bottom, right, bottom, BODY)
-        for method, label, color in methods:
-            row = runs[split, method]
-            n = int(row["questions"])
-            tokens = int(row["answer_output_tokens"]) + int(row["judge_output_tokens"])
-            xx, yy = x(tokens / n), y(100 * int(row["correct"]) / n)
-            dx = 5 if method == "bm25" else -5
-            if split == "test" and method == "hybrid-meta":
-                yy_label = yy - 8
-                p.line(xx, yy, xx - 4, yy_label + 1, color)
-            else:
-                yy_label = yy
-            p.dot(xx, yy, 3.25, WHITE)
-            p.dot(xx, yy, 2.65, color)
-            p.label(xx + dx, yy_label, label, 7.35, color, True, "left" if dx > 0 else "right")
-    p.mid(198, 108, "Generated tokens per question (answer and judge)", 7.5, BODY)
-    p.save("quality-workload")
+    for task, name, dx, dy in labels:
+        cost, n = hours[task], correct[task]
+        color = {"Hybrid-meta": BLUE, "Hybrid": ORANGE}.get(name, SLATE)
+        p.dot(x(cost), y(n), 3.6, WHITE)
+        p.dot(x(cost), y(n), 3.25 if name == "Hybrid-meta" else 2.6, color)
+        p.label(
+            x(cost) + dx,
+            y(n) + dy,
+            name,
+            7.35,
+            color if name.startswith("Hybrid") else INK,
+            name.startswith("Hybrid"),
+            "center" if not dx else "left" if dx > 0 else "right",
+        )
+    p.mid(203, 109, "Estimated A800 GPU-hours per 179-question run", 7.2, BODY)
+    p.label(23, 4, "Correct answers out of 179", 7, BODY)
+    p.save("dev-cost")
 
 
 def error_stages():
@@ -441,5 +452,5 @@ if __name__ == "__main__":
     paired_changes()
     memory_comparisons()
     memory_routes()
-    quality_workload()
+    development_cost()
     error_stages()

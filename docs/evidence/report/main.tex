@@ -131,30 +131,30 @@ s(m) = \sum_{j:\,m\in L_j}\frac{1}{60+r_j(m)}.
 Ties follow corpus order. The highest ten distinct messages enter QA. For $L$ lists of depth $d$ and $C$ unique candidates, fusion takes $O(Ld+C\log C)$ beyond the original retrieval scores. The extra list adds no model calls but raises the candidate ceiling from 100 to 150. Our comparison measures the whole intervention, including this increase.
 
 \begin{table}[!htbp]
-\caption{Development selection on 179 questions. Output is the mean number of tokens generated per question by the reader and judge together. BM25 and Dense score 56 and 58. Appendix~\ref{app:retrieval} gives the paired changes.}
+\caption{Development selection on 179 questions. Estimated A800 hours cover each run including setup and judging (Section~\ref{sec:cost}). BM25 and Dense score 56 and 58.}
 \label{tab:selection}
 \centering\footnotesize
 \setlength{\tabcolsep}{4pt}
 \begin{tabularx}{\linewidth}{lrrX}
 \toprule
-Configuration & Correct & Output & Change under study \\ \midrule
-Fields & 55 & 259.2 & Index scope and role labels alongside the text \\
-Scope & 62 & 263.9 & Add a lexical list restricted to the named scope \\
-Person & 64 & 265.0 & Constrain that list by the target person or role \\
-Time & 62 & 262.9 & Add a recency ranking for current-state questions \\
-Reply / ordered reply & 56 / 57 & 252.7 / 254.7 & Replace up to two BM25 hits with linked replies \\
-Scope + reply & 62 & 263.6 & Expand replies after scope fusion \\
-Focus & 63 & 264.1 & Add a scope list for the main clause \\
+Configuration & Correct & Est. GPU-h & Change under study \\ \midrule
+Fields & 55 & 0.248 & Index scope and role labels alongside the text \\
+Scope & 62 & 0.246 & Add a lexical list restricted to the named scope \\
+Person & 64 & 0.247 & Constrain that list by the target person or role \\
+Time & 62 & 0.236 & Add a recency ranking for current-state questions \\
+Reply / ordered reply & 56 / 57 & 0.230 / 0.234 & Replace up to two BM25 hits with linked replies \\
+Scope + reply & 62 & 0.473 & Expand replies after scope fusion \\
+Focus & 63 & 0.473 & Add a scope list for the main clause \\
 \rowcolor{rowhl2}
-Hybrid & 62 & 274.7 & Fuse BM25 and E5 \\
+Hybrid & 62 & 0.261 & Fuse BM25 and E5 \\
 \rowcolor{rowhl}
-\textbf{Hybrid-meta} & \textbf{65} & 274.9 & Add the scope and person list to Hybrid \\
+\textbf{Hybrid-meta} & \textbf{65} & 0.309 & Add the scope and person list to Hybrid \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \paragraph{Selection before testing.}
-Scope beats Fields by seven answers. Person adds two without a loss. Time preserves those gains but loses two knowledge updates. Focus and Person differ by under one output token per question and one correct answer. We froze Hybrid-meta at 65/179 and retained Hybrid as the matched control at 62/179 (Table~\ref{tab:selection}).
+Scope beats Fields by seven answers. Person adds two without a loss. Time preserves those gains but loses two knowledge updates. Focus costs nearly twice as much as Person under our allocation and trails by one answer (Appendix~\ref{app:retrieval}). We froze Hybrid-meta at 65/179 and retained Hybrid as the matched control at 62/179 (Table~\ref{tab:selection}).
 
 \clearpage
 \section{When does a different ranking change the answer?}
@@ -240,45 +240,44 @@ On development, propositions trail sentences by two answers, the full tree trail
 At a 3,500-token cap, original messages yield 18 more correct answers than propositions and 16 more than consolidated facts (Figure~\ref{fig:memory}b). For RAPTOR, a net difference of one conceals 49 changed verdicts. Parent projection, deduplication and truncation can all alter source coverage. These comparisons measure the complete input strategies.
 
 \clearpage
-\section{Computational efficiency}
+\section{Computational efficiency}\label{sec:cost}
 \paragraph{Compute budget.}
-The full NVIDIA A800 run used approximately 55 GPU-hours across indexing, development and testing. This run alone exceeds the Topic 12 budget of $<50$ GPU-hours. Only the aggregate duration is available, so we compare methods by model workload.
+The full A800 run used approximately 55 GPU-hours, above the Topic 12 requirement of fewer than 50. We have only the total for this run. For each of 77 disjoint stages, we estimate $\hat h_i=55\,t_i/\sum_j t_j$ from the logged GPU time $t_i$ for that stage in a reference run of the same workload. We assume stable time shares across devices and include setup, retries and restarts.
 
 \begin{table}[!htbp]
-\caption{Tokens for 536 test questions. Input sums both prompts. Output/Q averages combined answer and judge output. Capped counts answers at the limit. Both graphs use cutoff 0.90.}
+\caption{Estimated A800 GPU-hours by task. The two test rows cover matched questions. Memory pipelines cover different workloads, including recovery, so their totals cannot rank inference speed.}
 \label{tab:cost}
 \centering\footnotesize
-\renewcommand{\arraystretch}{1.08}
-\setlength{\tabcolsep}{6.4pt}
-\begin{tabular}{lrrrrrr}
+\renewcommand{\arraystretch}{1.05}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{l r X}
 \toprule
-Method & Correct & Input & Answer & Judge & Output/Q & Capped \\ \midrule
-\TestWorkloadRows
+Task & Est. GPU-h & Work included \\ \midrule
+\ComputeTaskRows
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
-\paragraph{Quality and generation workload.}
-The scope list adds no model calls. Hybrid-meta solves 13 more questions than Hybrid and generates 1,775 fewer tokens. BM25 still beats Hybrid-meta by one answer with 8,728 fewer tokens (Table~\ref{tab:cost}). Reranking gains eleven answers and saves 1,218 tokens for Dense X. For the graph it gains one and adds 638. These counts omit indexing and search, so they cannot establish a runtime advantage.
+\paragraph{Quality versus cost.}
+On development, Person scores 64/179 at an estimated 0.247 GPU-hours. Hybrid-meta needs an estimated 0.309 for one more correct answer. On test, Hybrid-meta gains 13 correct answers over Hybrid for an estimated 0.238 extra GPU-hours (+25.4\%). The time weights include a Hybrid restart, so this difference cannot isolate the cost of lexical search.
+
+\paragraph{Measured workload.}
+The additional lexical list requires no model calls. Across the 536 final answer and judge pairs, Hybrid-meta generates 147,588 tokens versus 149,363 for Hybrid. BM25 generates 138,860 and leads both in accuracy. These counts exclude retries and offline indexing.
 
 \begin{table}[!htbp]
-\caption{Each record pairs one answer and verdict. We count configurations separately by split.}
-\label{tab:workload}\centering\footnotesize
+\caption{The same allocation in GPU-hours, grouped by exit status in the timing logs. The first column combines the first six rows of Table~\ref{tab:cost}. The next two split the memory extension.}
+\label{tab:ledger}\centering\footnotesize
 \renewcommand{\arraystretch}{1.08}
-\setlength{\tabcolsep}{7.5pt}
-\begin{tabular}{lrrrrr}
+\begin{tabular}{cccc}
 \toprule
-Split and context & Configurations & Records & Input tokens & Output tokens & Capped \\ \midrule
-\EvaluationWorkloadRows
+Before extension & Memory (35 completed) & Memory (20 nonzero exits) & Total estimate \\ \midrule
+\ComputeLedgerRows
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{What the counts cover.}
-We count the final scored attempt per question in the accuracy records, excluding retries and offline calls. All 122 capped answers remain in the denominator. No judgment hit its limit (Table~\ref{tab:workload}).
-
 \paragraph{What we would run first.}
-We would try BM25 with a scope list before extracting facts or triples. For an existing Dense X index, 23 gains against 12 losses justify testing reranking and timing it separately.
+LightMem and HippoRAG 2 account for 72.6\% of the allocation, yet both base indexes trail simpler controls on development. We would test BM25 and Scope first. The timing logs include 20 unsuccessful memory stages (Table~\ref{tab:ledger}). Checking output lengths and record validity on a small batch could prevent costly restarts.
 
 \section{Conclusion}
 Metadata recovers some sources and displaces others. The 13 net gains over Hybrid (+2.43 pp, $p=0.111$) fall short of significance at 5\%. BM25 leads with 178/536. Shared histories, small audits, AI-assisted labels and judge disagreements limit claims about speaker or group errors. Development results favor keeping originals and testing simple controls. A fixed candidate budget could separate expansion from reordering.
@@ -310,7 +309,7 @@ Tingzhi Wang & Failure audit, reply expansion, Hybrid variants, Dense X, paired 
 BM25 leads Dense by 32 answers on test. Its leads on temporal questions (13), abstention (11), updates (10) and multi-hop questions (4) outweigh Dense's leads on term ambiguity (5) and implicit users (1). Development alone favors Dense, 58 to 56.
 
 \begin{table}[!htbp]
-\caption{Paired results on 179 development questions. Gains favor the alternative. The plots compare accuracy and mean generated tokens per question for the four retrieval methods evaluated on both splits.}
+\caption{Paired results on 179 development questions. Gains favor the alternative. The scatter plot uses the ten runs in Table~\ref{tab:selection} and the A800 allocation in Section~\ref{sec:cost}.}
 \label{tab:devpairs}
 \centering\footnotesize
 \setlength{\tabcolsep}{8.5pt}
@@ -320,7 +319,7 @@ Control & Alternative & Correct before / after & Gains & Losses & Net \\ \midrul
 \RetrievalPairs
 \bottomrule
 \end{tabular}\par\smallskip
-\includegraphics[width=.92\linewidth]{figures/quality-workload.pdf}
+\includegraphics[width=.92\linewidth]{figures/dev-cost.pdf}
 \end{table}
 
 \paragraph{Why reachable replies may not help.}
@@ -417,6 +416,6 @@ Method & Correct & Incorrect & Correct & Incorrect \\ \midrule
 A hit places a reviewed source in the reader's input. Graph reranking raises hits from seven to nine but correct answers stay at six. LightMem gains three answers with two more hits. Reviewers may miss valid evidence and the sample selects prior failures, so these hit rates cannot be extrapolated to test.
 
 \paragraph{Reproducibility.}
-The Hybrid, Dense X and graph comparisons used \texttt{3cbf1db}, \texttt{af207e0} and \texttt{8c6e8fe}. The pairs were frozen on November 21, 25 and 28, 2026 (UTC). Qwen3-8B and E5-small-v2 revisions were \texttt{b968826} and \texttt{ffb93f3}. See \nolinkurl{src/sgmem/core/query.py} and \nolinkurl{src/sgmem/methods/structured.py} for scope matching and fusion. The split, run index and case traces are in \nolinkurl{docs/evidence/}. Commit \texttt{61b5c37} archives the paired comparisons. The report includes \nolinkurl{evaluation-workload.csv} for Tables~\ref{tab:selection}, \ref{tab:cost} and~\ref{tab:workload}.
+The Hybrid, Dense X and graph comparisons used \texttt{3cbf1db}, \texttt{af207e0} and \texttt{8c6e8fe}. The pairs were frozen on November 21, 25 and 28, 2026 (UTC). Qwen3-8B and E5-small-v2 revisions were \texttt{b968826} and \texttt{ffb93f3}. See \nolinkurl{src/sgmem/core/query.py} and \nolinkurl{src/sgmem/methods/structured.py} for scope matching and fusion. The split, run index and case traces are in \nolinkurl{docs/evidence/}. Commit \texttt{61b5c37} archives the paired comparisons. The report includes \nolinkurl{a800-estimates.csv} for the weights in Tables~\ref{tab:selection}, \ref{tab:cost} and~\ref{tab:ledger} and \nolinkurl{evaluation-workload.csv} for measured token counts.
 
 \end{document}

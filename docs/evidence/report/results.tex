@@ -25,27 +25,26 @@ HippoRAG 2 (0.80) & 49 & 58 & Passage dense 58 & --- \\
 HippoRAG 2 (0.90) & 57 & 59 & Passage dense 58 & 166 / 167 \\
 }
 
-% Final scored question records only. Input includes both model prompts.
-% Answer and Judge are generated tokens. Capped counts answer length stops.
-\newcommand{\TestWorkloadRows}{%
+% A800 allocation from a800-estimates.csv. The two blocks partition the
+% same 55 GPU-hours as ComputeLedgerRows, along a different grouping.
+\newcommand{\ComputeTaskRows}{%
+Pilots and preflight & 0.153 & Model checks, retrieval matrix and QA preflight \\
+BM25 baseline & 0.888 & 234/715, full release \\
+Dense baseline & 1.035 & 204/715, both shards combined \\
+Retrieval development & 2.957 & Ten configurations, each on 179 questions \\
+\rowcolor{rowhl2}
+Hybrid test & 0.939 & 164/536, including the resumed segment \\
 \rowcolor{rowhl}
-BM25 & 178 & 941,657 & 86,832 & 52,028 & 259.1 & 4 \\
-Dense & 146 & 991,223 & 95,255 & 53,930 & 278.3 & 6 \\ \midrule
-Hybrid & 164 & 971,505 & 95,520 & 53,843 & 278.7 & 6 \\
-\rowcolor{rowhl}
-Hybrid-meta & 177 & 969,450 & 94,343 & 53,245 & 275.4 & 5 \\ \midrule
-Dense X & 156 & 958,338 & 96,599 & 53,002 & 279.1 & 8 \\
-Dense X + metadata & 167 & 955,838 & 95,411 & 52,972 & 276.8 & 6 \\
-HippoRAG 2 & 166 & 1,012,659 & 93,148 & 53,718 & 274.0 & 6 \\
-HippoRAG 2 + metadata & 167 & 1,011,063 & 93,583 & 53,921 & 275.2 & 9 \\
+Hybrid-meta test & 1.177 & 177/536, same questions and reader \\ \midrule
+Dense X & 4.795 & Pilots, indexing (1.935 GPU-h), development and test \\
+RAPTOR & 2.389 & Build and recovery (1.198 GPU-h), development (1.191 GPU-h) \\
+LightMem & 23.150 & Preflight, build, recovery, consolidation and development \\
+HippoRAG 2 & 16.776 & Build, recovery, development, test ranking and QA \\
+Shared checks & 0.741 & Joint pilots, verification and device checks \\
 }
-
-\newcommand{\EvaluationWorkloadRows}{%
-Dev, ten messages & 26 & 4,654 & 8,341,738 & 1,261,188 & 48 \\
-Dev, 3,500 tokens & 6 & 1,074 & 3,786,638 & 253,895 & 24 \\
-Test, ten messages & 8 & 4,288 & 7,811,733 & 1,177,350 & 50 \\ \midrule
+\newcommand{\ComputeLedgerRows}{%
 \rowcolor{rowhl}
-\textbf{Total} & 40 & 10,016 & 19,940,109 & 2,692,433 & 122 \\
+7.149 & 33.689 & 14.162 & \textbf{55} \\
 }
 
 \newcommand{\RetrievalPairs}{%

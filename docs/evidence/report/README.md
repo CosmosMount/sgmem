@@ -19,15 +19,24 @@ Topic 12 选题说明要求报告约 6 页，未明确参考文献和附录是�
 - 回复扩展查 `ordered-reply-dev.json` 的 15 条 BM25 失败子集及 `bounded-reply-qa-dev.json`、`ordered-reply-qa-dev.json` 的 179 题配对。其他开发集检索对照见 `structured-qa-dev.json` 的 `pairwise`。
 - 记忆方法查 `memory-final-20261128.json` 的 `dev.paired`、`dev.small_source_diagnostic` 和 `frozen_test`。附录 B 的阅读对照按原生单元到原文的方向展示，得失与归档反向。Dense X 与 RAPTOR 的开发集分题型计数在 `memory-dev-20261125.json`，Dense X 测试集和跨方法对照在 `memory-results-20261126.json`。
 
-### 算力与评测工作量
+### A800 耗时分配和实测工作量
 
-本报告只列出 NVIDIA A800 同范围运行的算力信息。团队提供的总量约为 55 GPU-h，覆盖建库、开发和测试。这次运行已超过 Topic 12 的 `< 50 GPU-hours`。没有该次运行的逐阶段计时，不能按方法分配耗时或据此比较速度。
+团队提供的 A800 同范围运行总量为约 55 GPU-hours，超过 Topic 12 的 `< 50 GPU-hours`。这次运行没有逐阶段计时。表 4、表 8、表 9 和附录 A 的散点图采用同一套比例估算。运行总量只指这次 A800 运行。
 
-[工作量明细](evaluation-workload.csv) 汇总用于准确率统计的逐题记录，保留 32 个开发集配置和 8 个测试集配置。每个配置、每道题计入最终有效的回答与判分各一次。Token 数反映模型处理的文本量，不能换算为各方法的 A800 运行时间。
+[分配明细](a800-estimates.csv) 把同一实验范围的 77 个独立阶段各计一次。用各阶段记录的 GPU 占用秒数除以所有阶段的占用秒数之和，得到 `time_share`。将 55 乘以这个比例得到 `estimated_a800_gpu_hours`。这假设不同设备上的各阶段时间占比不变。建库、问答、重试和启动开销可能随硬件及运行状态变化，分项不具备独立实测的精度。CSV 的末位按最大余数分配，使权重合计 1、预计 GPU-hours 合计 55。表格先汇总再保留三位小数，以便核对。
 
-- 表 4 和附录 A 散点图的横轴采用每题平均输出量。将 `answer_output_tokens` 与 `judge_output_tokens` 相加，再除以 `questions`。纵轴为 `100 × correct / questions`。
-- 表 8 选取 `split=test` 的八行。输入量为回答提示词与判分提示词之和。`answer_length_stops` 记录因达到长度上限而结束的回答，仍纳入准确率统计。
-- 表 9 按 `split` 和 `context` 分组求和，同一配置在两个划分上各计一次。共计 10,016 条评测记录，排除重试和离线建库调用。所有计数均可从逐题记录的 `answer_usage`、`judge_usage` 和对应的 `finish_reason` 字段复核。
+| 位置 | 复核方式 |
+| --- | --- |
+| 表 4 和附录 A 散点图 | 筛选 `family=retrieval-dev` 的 10 行。每行对应一次 179 题问答实验。横轴取预计 GPU-hours，纵轴取评测记录的正确题数。 |
+| 表 8 | 前 6 行合计 7.149，后 5 行合计 47.851 GPU-hours。Dense 两个分片相加，Hybrid 测试首次运行和恢复相加。十个开发配置合为表中一行，不能再加一次表 4。各记忆管线包含的阶段不同。 |
+| 表 9 | `block=core` 汇总为第一列。其余 55 行按原始权重记录的退出码分组，35 行为 0，20 行非 0。退出状态用于解释权重来源。表 8、表 9 分别从任务和退出状态展示同一总量。 |
+
+`weight_source` 对应归档提交 `61b5c37` 下的 `docs/evidence/`。序号均从 1 开始。多层计时只取外层收据。
+
+- `pilots/i` 取自 `historical-resource-receipts.json` 的 `receipts`，`baseline/*` 取自 `part12-full-20261105/provenance.json` 的 `resource_runs`。
+- 两组回复扩展取同名 JSON 的 `cost.wall_seconds`。结构化检索取 `structured-budget.jsonl` 和 `structured-continuation-budget.jsonl` 中相应行的 `wall_seconds`，包含加载时间。
+- `memory/i/j` 指 `memory-final-20261128.json` 的 `resources.ledgers` 第 i 份收据中第 j 行。9 份原始收据已核对归档 SHA-256。源文件保留在实验归档中，报告包提供标准化后的权重。
+- [工作量明细](evaluation-workload.csv) 记录 32 个开发配置和 8 个测试配置，共 10,016 条已判分记录。对每个方法的每道题只取最终计分的回答和判分，把 `answer_output_tokens` 与 `judge_output_tokens` 相加即可核对第 7 节的实测生成量。这些计数不参与 GPU-hours 分配。
 
 ### 图表
 
@@ -35,7 +44,7 @@ Topic 12 选题说明要求报告约 6 页，未明确参考文献和附录是�
 | --- | --- | --- |
 | 图 1、图 2 | 两条消息的排名、检索路径，逐题变化和题型得失 | [绘图脚本](figures/render_figures.py) 中的 `architecture` 和 `paired_changes` |
 | 图 3、图 4 | 索引对照、3,500-token 阅读对照与四条记忆管线 | 同一脚本中的 `memory_comparisons` 和 `memory_routes` |
-| 表 3、表 10 | 失败阶段、准确率与每题输出量 | [标签表](figures/failure-taxonomy.tex) 与绘图脚本中的 `error_stages`、`quality_workload` |
+| 表 3、表 10 | 失败阶段、预计 A800 耗时与答对题数 | [标签表](figures/failure-taxonomy.tex) 与绘图脚本中的 `error_stages`、`development_cost` |
 | 表 5、表 12 | 配对差值与近似 95% 置信区间、各题型正确数和准确率 | [results.tex](results.tex) 中的 `OverallTestRows`、`interval` 和 `TestCounts` |
 
 表 12 按列取最小值和最大值，将其间的正确数线性映射到 2%–25% 的蓝色浓度。并列第一全部加粗。图中数值是固定实验快照。改动结果时需要同步核对正文、表格、绘图脚本和 PDF。
