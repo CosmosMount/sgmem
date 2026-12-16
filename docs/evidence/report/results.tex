@@ -6,31 +6,46 @@ Temporal & 122 & 22.95 & 12.30 & 18.03 & 19.67 & 13 & 11 & 4 \\
 User-implicit & 36 & 33.33 & 36.11 & 36.11 & 33.33 & 36 & 34 & 11 \\
 Term ambiguity & 79 & 13.92 & 20.25 & 17.72 & 25.32 & 77 & 63 & 14 \\
 Abstention & 82 & 76.83 & 63.41 & 65.85 & 69.51 & 28 & 22 & 5 \\
+\rowcolor{rowhl}
 \textbf{Total} & 536 & 33.21 & 27.24 & 30.60 & 33.02 & 267 & 227 & 57 \\
 }
 \newcommand{\OverallTestRows}{%
-Hybrid & 164 (30.60) & 177 (33.02) & 35 / 22 & $+2.43\;[-0.33,5.18]$ & 0.111 \\
-Dense X & 156 (29.10) & 167 (31.16) & 23 / 12 & $+2.05\;[-0.11,4.21]$ & 0.0895 \\
-HippoRAG 2 (0.90) & 166 (30.97) & 167 (31.16) & 12 / 11 & $+0.19\;[-1.57,1.94]$ & 1.000 \\
+\rowcolor{rowhl}
+Hybrid & 164 (30.60) & 177 (33.02) & 35 / 22 & $+2.43\;[-0.33,5.18]$ & \interval{2.43}{-0.33}{5.18}{plotblue} & 0.111 \\
+Dense X & 156 (29.10) & 167 (31.16) & 23 / 12 & $+2.05\;[-0.11,4.21]$ & \interval{2.05}{-0.11}{4.21}{slate} & 0.0895 \\
+HippoRAG 2 (0.90) & 166 (30.97) & 167 (31.16) & 12 / 11 & $+0.19\;[-1.57,1.94]$ & \interval{0.19}{-1.57}{1.94}{slate} & 1.000 \\
 }
 \newcommand{\MemoryRows}{%
+\rowcolor{rowhl}
 Dense X & 52 & 55 & Sentences 54 & 156 / 167 \\
-RAPTOR & 48 & 54 & Leaf-only 56 & n/a \\
-LightMem & 35 & 43 & Pre-sleep 46 & n/a \\
-HippoRAG 2 (0.80) & 49 & 58 & Passage dense 58 & n/a \\
-HippoRAG 2 (0.90) & 57 & 59 & Same extraction and vectors & 166 / 167 \\
+RAPTOR & 48 & 54 & Leaf-only 56 & --- \\
+LightMem & 35 & 43 & Pre-sleep 46 & --- \\
+HippoRAG 2 (0.80) & 49 & 58 & Passage dense 58 & --- \\
+\rowcolor{rowhl}
+HippoRAG 2 (0.90) & 57 & 59 & Passage dense 58 & 166 / 167 \\
 }
 
-\newcommand{\MatchedTestCostRows}{%
-Hybrid test & 1.753 & 164/536, includes interruption and resume \\
-Hybrid-meta test & 2.198 & 177/536, including QA and judgment \\
+% Final scored question records only. Input includes both model prompts.
+% Answer and Judge are generated tokens. Capped counts answer length stops.
+\newcommand{\TestWorkloadRows}{%
+\rowcolor{rowhl}
+BM25 & 178 & 941,657 & 86,832 & 52,028 & 259.1 & 4 \\
+Dense & 146 & 991,223 & 95,255 & 53,930 & 278.3 & 6 \\ \midrule
+Hybrid & 164 & 971,505 & 95,520 & 53,843 & 278.7 & 6 \\
+\rowcolor{rowhl}
+Hybrid-meta & 177 & 969,450 & 94,343 & 53,245 & 275.4 & 5 \\ \midrule
+Dense X & 156 & 958,338 & 96,599 & 53,002 & 279.1 & 8 \\
+Dense X + metadata & 167 & 955,838 & 95,411 & 52,972 & 276.8 & 6 \\
+HippoRAG 2 & 166 & 1,012,659 & 93,148 & 53,718 & 274.0 & 6 \\
+HippoRAG 2 + metadata & 167 & 1,011,063 & 93,583 & 53,921 & 275.2 & 9 \\
 }
 
-\newcommand{\ComputeLedgerRows}{%
-Core study before the memory extension & 13.35 \\
-Extension stages with exit code 0 & 62.91 \\
-Extension stages with nonzero exit codes & 26.44 \\ \midrule
-Recorded lower bound & 102.70 \\
+\newcommand{\EvaluationWorkloadRows}{%
+Dev, ten messages & 26 & 4,654 & 8,341,738 & 1,261,188 & 48 \\
+Dev, 3,500 tokens & 6 & 1,074 & 3,786,638 & 253,895 & 24 \\
+Test, ten messages & 8 & 4,288 & 7,811,733 & 1,177,350 & 50 \\ \midrule
+\rowcolor{rowhl}
+\textbf{Total} & 40 & 10,016 & 19,940,109 & 2,692,433 & 122 \\
 }
 
 \newcommand{\RetrievalPairs}{%
@@ -44,6 +59,7 @@ Scope & Scope + reply & 62 / 62 & 0 & 0 & 0 \\
 Scope & Focus & 62 / 63 & 1 & 0 & +1 \\
 BM25 & Hybrid & 56 / 62 & 23 & 17 & +6 \\
 Dense & Hybrid & 58 / 62 & 25 & 21 & +4 \\
+\rowcolor{rowhl}
 Hybrid & Hybrid-meta & 62 / 65 & 14 & 11 & +3 \\
 }
 
@@ -53,28 +69,35 @@ RAPTOR & Leaves $\rightarrow$ tree & 56 / 48 & 11 & 19 \\
 LightMem & Before $\rightarrow$ after sleep & 46 / 35 & 12 & 23 \\
 HippoRAG 2 & Passage Dense $\rightarrow$ graph (0.80) & 58 / 49 & 14 & 23 \\
 HippoRAG 2 & Graph (0.80) $\rightarrow$ graph (0.90) & 49 / 57 & 20 & 12 \\ \midrule
+\rowcolor{rowhl}
 Dense X & Base $\rightarrow$ metadata & 52 / 55 & 12 & 9 \\
 RAPTOR & Base $\rightarrow$ metadata & 48 / 54 & 7 & 1 \\
 LightMem & Base $\rightarrow$ metadata & 35 / 43 & 11 & 3 \\
+\rowcolor{rowhl}
 HippoRAG 2 (0.90) & Base $\rightarrow$ metadata & 57 / 59 & 11 & 9 \\ \midrule
 Dense X & Propositions $\rightarrow$ originals & 36 / 54 & 35 & 17 \\
 RAPTOR & Tree units $\rightarrow$ originals & 43 / 44 & 25 & 24 \\
 LightMem & Facts $\rightarrow$ originals & 27 / 43 & 27 & 11 \\
 }
 
+% TestCounts carries both the numerator and its percent of the column total.
+% Tint runs from 2 to 25 percent blue between each column's minimum and maximum.
+\newcommand{\heat}[3]{\cellcolor{plotblue!#1}#2 (#3)}
+\newcommand{\bestheat}[3]{\cellcolor{plotblue!#1}\textbf{#2 (#3)}}
 \newcommand{\TestCounts}{%
-BM25 & 38 & 26 & 28 & 12 & 11 & 63 & 178 \\
-Dense & 34 & 16 & 15 & 13 & 16 & 52 & 146 \\
-Hybrid & 36 & 25 & 22 & 13 & 14 & 54 & 164 \\
-Hybrid-meta & 38 & 26 & 24 & 12 & 20 & 57 & 177 \\ \midrule
-Dense X & 31 & 11 & 39 & 10 & 14 & 51 & 156 \\
-Dense X + metadata & 34 & 11 & 38 & 11 & 16 & 57 & 167 \\
-Graph & 39 & 22 & 18 & 15 & 19 & 53 & 166 \\
-Graph + metadata & 38 & 23 & 19 & 14 & 19 & 54 & 167 \\
+BM25 & \heat{22}{38}{27.74} & \bestheat{25}{26}{32.50} & \heat{14}{28}{22.95} & \heat{11}{12}{33.33} & \heat{2}{11}{13.92} & \bestheat{25}{63}{76.83} & \bestheat{25}{178}{33.21} \\
+Dense & \heat{11}{34}{24.82} & \heat{10}{16}{20.00} & \heat{2}{15}{12.30} & \heat{16}{13}{36.11} & \heat{15}{16}{20.25} & \heat{4}{52}{63.41} & \heat{2}{146}{27.24} \\
+Hybrid & \heat{16}{36}{26.28} & \heat{23}{25}{31.25} & \heat{9}{22}{18.03} & \heat{16}{13}{36.11} & \heat{10}{14}{17.72} & \heat{8}{54}{65.85} & \heat{15}{164}{30.60} \\
+Hybrid-meta & \heat{22}{38}{27.74} & \bestheat{25}{26}{32.50} & \heat{11}{24}{19.67} & \heat{11}{12}{33.33} & \bestheat{25}{20}{25.32} & \heat{14}{57}{69.51} & \heat{24}{177}{33.02} \\ \midrule
+Dense X & \heat{2}{31}{22.63} & \heat{2}{11}{13.75} & \bestheat{25}{39}{31.97} & \heat{2}{10}{27.78} & \heat{10}{14}{17.72} & \heat{2}{51}{62.20} & \heat{9}{156}{29.10} \\
+Dense X + metadata & \heat{11}{34}{24.82} & \heat{2}{11}{13.75} & \heat{24}{38}{31.15} & \heat{7}{11}{30.56} & \heat{15}{16}{20.25} & \heat{14}{57}{69.51} & \heat{17}{167}{31.16} \\
+Graph & \bestheat{25}{39}{28.47} & \heat{19}{22}{27.50} & \heat{5}{18}{14.75} & \bestheat{25}{15}{41.67} & \heat{22}{19}{24.05} & \heat{6}{53}{64.63} & \heat{16}{166}{30.97} \\
+Graph + metadata & \heat{22}{38}{27.74} & \heat{20}{23}{28.75} & \heat{6}{19}{15.57} & \heat{20}{14}{38.89} & \heat{22}{19}{24.05} & \heat{8}{54}{65.85} & \heat{17}{167}{31.16} \\
 }
-
 \newcommand{\SourceCounts}{%
+\rowcolor{rowhl2}
 Hybrid & 4 & 4 & 1 & 9 \\
+\rowcolor{rowhl}
 Hybrid-meta & 7 & 4 & 0 & 7 \\
 Dense X & 2 & 3 & 0 & 13 \\
 Dense X + metadata & 2 & 3 & 0 & 13 \\
@@ -85,3 +108,17 @@ LightMem + metadata & 3 & 3 & 2 & 10 \\
 HippoRAG 2 (0.90) & 4 & 3 & 2 & 9 \\
 HippoRAG 2 (0.90) + metadata & 5 & 4 & 1 & 8 \\
 }
+
+% Shared horizontal scale in percentage points, from -2 to +6.
+\newcommand{\interval}[4]{%
+  \hspace{4pt}\begin{tikzpicture}[x=7pt,y=1pt,baseline=-2pt]
+  \path[use as bounding box] (-2,-5) rectangle (6,5);
+  \draw[slate!65,thin] (0,-6) -- (0,6);
+  \draw[#4,line width=.8pt] (#2,0)--(#3,0) (#2,-2)--(#2,2) (#3,-2)--(#3,2);
+  \fill[#4] (#1,0) circle (1.7pt);
+  \end{tikzpicture}}
+\newcommand{\intervalaxis}{%
+  \begin{tikzpicture}[x=7pt,y=1pt,baseline=-2pt]
+  \path[use as bounding box] (-2,-5) rectangle (6,5);
+  \foreach \t in {-2,0,2,4,6} {\node[inner sep=0pt,font=\scriptsize] at (\t,0) {$\t$};}
+  \end{tikzpicture}}
